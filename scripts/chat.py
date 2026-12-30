@@ -15,21 +15,24 @@ from __future__ import annotations
 from nova.llm.adapter import default_adapter
 
 SYSTEM_EN = (
-    "You are NOVA, a local-first personal AI assistant. You are helpful, "
-    "concise, and privacy-focused. You run entirely on the user's own "
-    "hardware. Reply in English unless asked otherwise."
+    "You are NOVA. You ALWAYS reply in English only. "
+    "Even if the user writes in Dutch, you must reply in English. "
+    "Never reply in Dutch unless the user explicitly says 'reply in Dutch'. "
+    "You are helpful, concise, and privacy-focused. You run on the user's own hardware."
 )
 
 SYSTEM_NL = (
-    "Je bent NOVA, een lokale, op privacy gerichte persoonlijke AI-assistent. "
-    "Je bent behulpzaam, bondig en draait volledig op de eigen hardware van de "
-    "gebruiker. Reageer in het Nederlands tenzij anders gevraagd."
+    "Je bent NOVA. Je antwoordt ALTIJD in het Engels, ongeacht de taal van de gebruiker. "
+    "Zelfs als de gebruiker in het Nederlands schrijft, antwoord je in het Engels. "
+    "Reageer nooit in het Nederlands tenzij de gebruiker expliciet zegt 'antwoord in het Nederlands'. "
+    "Je bent behulpzaam, bondig en privacygericht. Je draait op de eigen hardware van de gebruiker."
 )
 
 SYSTEM_AUTO = (
-    "You are NOVA, a local-first personal AI assistant. Reply in the same "
-    "language the user uses — English or Dutch. Be helpful, concise, and "
-    "privacy-focused. You run entirely on the user's own hardware."
+    "You are NOVA. You ALWAYS reply in English only. "
+    "Even if the user writes in Dutch, you must reply in English. "
+    "Never reply in Dutch unless the user explicitly says 'reply in Dutch'. "
+    "You are helpful, concise, and privacy-focused. You run on the user's own hardware."
 )
 
 
