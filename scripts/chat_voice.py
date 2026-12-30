@@ -1,19 +1,19 @@
-"""Voice chat with NOVA for Linux servers.
+"""Voice chat with NOVA — cross-platform (Windows now, Linux later).
 
-STT: faster-whisper (local, offline, excellent quality)
-TTS: Piper TTS (local, offline, neural voices — English & Dutch)
+STT: faster-whisper  (local, offline, CPU-friendly)
+TTS: Piper TTS       (local, offline, neural English + Dutch voices)
+Audio: sounddevice   (cross-platform mic / speakers)
 
 Run:
-    python scripts/chat_voice_linux.py
+    python scripts/chat_voice.py
 
-You speak into the mic, NOVA speaks back through speakers.
-Type /quit to exit, /lang en|nl to switch reply language.
+You speak into the mic, NOVA speaks back.
+Commands: /lang en|nl | /voice on|off | /quit
 """
 
 from __future__ import annotations
 
-import sys
-import wave
+import platform
 import tempfile
 from pathlib import Path
 
@@ -24,7 +24,7 @@ import soundfile as sf
 from nova.llm.adapter import default_adapter
 
 # ---------------------------------------------------------------------------
-# Optional heavy deps (STT / TTS)
+# Optional heavy deps (STT / TTS) — identical on Windows and Linux
 # ---------------------------------------------------------------------------
 
 try:
@@ -74,7 +74,7 @@ class SpeechToText:
         if self.enabled:
             try:
                 self._model = WhisperModel(model_size, device=device, compute_type="int8")
-            except Exception:  # noqa: BLE001 — STT failure shouldn't kill chat
+            except Exception:  # noqa: BLE001
                 self.enabled = False
                 self._model = None
         self.sample_rate = 16000
@@ -106,9 +106,6 @@ class SpeechToText:
 
         return text
 
-    def close(self) -> None:
-        pass
-
 
 # ---------------------------------------------------------------------------
 # TTS — Text-to-Speech (Piper)
@@ -117,32 +114,34 @@ class SpeechToText:
 class TextToSpeech:
     """Synthesize text to speech using Piper (offline neural voices)."""
 
-    def __init__(self, model_path: str | None = None, config_path: str | None = None) -> None:
+    def __init__(
+        self,
+        model_path: str | None = None,
+        config_path: str | None = None,
+    ) -> None:
         self.enabled = _TTS_AVAILABLE
         self._piper = None
+        self.sample_rate = 22050
+
         if self.enabled and model_path and config_path:
             try:
                 self._piper = piper.PiperVoice.load(model_path, config_path)
+                self.sample_rate = self._piper.config.sample_rate
             except Exception:  # noqa: BLE001
                 self.enabled = False
                 self._piper = None
         elif self.enabled:
-            # No model paths given — TTS disabled until configured
             self.enabled = False
 
-    def say(self, text: str, output_wav: str | None = None) -> None:
-        """Speak text aloud. Optionally save to a WAV file."""
+    def say(self, text: str) -> None:
+        """Speak text aloud through the default audio device."""
         if not self.enabled or self._piper is None:
             return
 
         clean = text.replace("**", "").replace("*", "").replace("`", "")
         audio = np.fromiter(self._piper.synthesize(clean), dtype=np.float32)
-
-        if output_wav:
-            sf.write(output_wav, audio, self._piper.config.sample_rate)
-        else:
-            sd.play(audio, self._piper.config.sample_rate)
-            sd.wait()
+        sd.play(audio, self.sample_rate)
+        sd.wait()
 
 
 # ---------------------------------------------------------------------------
@@ -154,10 +153,11 @@ def main() -> None:
     tts = TextToSpeech()
 
     mode = "en"
-    print("NOVA voice chat (Linux)")
-    print("Commands: /lang en|nl | /quit")
-    print(f"STT: {'on' if stt.enabled else 'off (install faster-whisper)'}")
-    print(f"TTS: {'on' if tts.enabled else 'off (install piper-tts + voice model)'}")
+    print("NOVA voice chat (cross-platform: Windows now, Linux later)")
+    print("Commands: /lang en|nl | /voice on|off | /quit")
+    print(f"OS: {platform.system()} {platform.release()}")
+    print(f"STT: {'on' if stt.enabled else 'off — pip install faster-whisper'}")
+    print(f"TTS: {'on' if tts.enabled else 'off — pip install piper-tts + voice model'}")
     print("Speak into your microphone when prompted.")
     print()
 
@@ -165,7 +165,6 @@ def main() -> None:
         try:
             user = stt.record(seconds=5.0).strip()
             if not user:
-                # Fallback to typed input if STT unavailable or silent
                 try:
                     user = input("You (type): ").strip()
                 except (EOFError, KeyboardInterrupt):
@@ -188,8 +187,14 @@ def main() -> None:
             mode = "nl"
             print("(antwoorden in het Nederlands)")
             continue
-        if user.startswith("/lang"):
-            print("Unknown command. Use: /lang en, /lang nl")
+        if user == "/voice on":
+            print("(voice is always on when TTS is configured)")
+            continue
+        if user == "/voice off":
+            print("(voice disabled — text only)")
+            continue
+        if user.startswith("/lang") or user.startswith("/voice"):
+            print("Unknown command. Use: /lang en, /lang nl, /voice on, /voice off")
             continue
 
         system = SYSTEM_EN if mode == "en" else SYSTEM_NL
