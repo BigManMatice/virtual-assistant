@@ -6,8 +6,12 @@ file operations are confined to NOVA_WORKSPACE_ROOT.
 
 from __future__ import annotations
 
+import html
 import logging
 import os
+import re
+import urllib.parse
+import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
@@ -112,6 +116,55 @@ class WriteFileTool(Tool):
             return ToolResult(ok=False, error=str(exc))
 
 
+class WebSearchTool(Tool):
+    """Searches the web via DuckDuckGo (no API key, zero spend).
+
+    Returns result titles and links so NOVA can answer questions about
+    current events ("what's going on today") and other topics beyond
+    her training cutoff.
+    """
+
+    name = "web_search"
+    description = "Search the web for current information. Returns result titles and links."
+    input_schema = {
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+    }
+
+    def call(self, arguments: dict[str, Any]) -> ToolResult:
+        try:
+            query = arguments["query"]
+            url = (
+                "https://lite.duckduckgo.com/lite/?"
+                + urllib.parse.urlencode({"q": query})
+            )
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                html_text = resp.read().decode("utf-8", errors="replace")
+
+            results = []
+            for m in re.finditer(
+                r'<a rel="nofollow" href="([^"]+)">([^<]+)</a>', html_text
+            ):
+                link = html.unescape(m.group(1))
+                title = html.unescape(m.group(2))
+                results.append((title, link))
+
+            if not results:
+                return ToolResult(ok=True, output="No web results found.")
+
+            lines = []
+            for i, (title, link) in enumerate(results[:5]):
+                lines.append(f"- {title} ({link})")
+            return ToolResult(ok=True, output="\n".join(lines))
+        except Exception as exc:  # noqa: BLE001
+            return ToolResult(ok=False, error=str(exc))
+
+
 # Global registry
 _REGISTRY: dict[str, Tool] = {}
 
@@ -133,3 +186,4 @@ def list_tools() -> list[str]:
 register(EchoTool())
 register(ReadFileTool())
 register(WriteFileTool())
+register(WebSearchTool())

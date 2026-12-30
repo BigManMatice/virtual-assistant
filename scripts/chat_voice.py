@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import platform
 import threading
+import time
 from pathlib import Path
 
 # Suppress tqdm's background monitor thread so Ctrl+C exit stays clean
@@ -27,6 +28,7 @@ import numpy as np
 import sounddevice as sd
 
 from nova.llm.adapter import default_adapter
+from nova.tools.registry import get as get_tool
 
 # ---------------------------------------------------------------------------
 # Configuration (override via environment, no code edit needed)
@@ -272,8 +274,13 @@ class TextToSpeech:
                 [c.audio_float_array for c in chunks if c.audio_float_array is not None]
             ).astype(np.float32)
             if audio.size:
+                # Tiny delay lets the audio device initialize so the first
+                # syllable isn't cut off on Windows.
+                time.sleep(0.25)
                 sd.play(audio, sample_rate)
                 sd.wait()
+        except KeyboardInterrupt:
+            sd.stop()
         except Exception:  # noqa: BLE001 — TTS failure shouldn't kill chat
             pass
 
@@ -331,7 +338,25 @@ def main() -> None:
             print("Unknown command. Use: /lang en, /lang nl, /quit")
             continue
 
+        # Try a quick web search so NOVA can answer current-events questions
+        # ("what's going on today"). Degrades gracefully with no internet.
+        web_ctx = ""
+        try:
+            search_tool = get_tool("web_search")
+            if search_tool is not None:
+                sr = search_tool.call({"query": user})
+                if sr.ok and sr.output and "No web results found" not in sr.output:
+                    web_ctx = (
+                        "\n\nCurrent web search results for the user's question:\n"
+                        + sr.output
+                        + "\nUse these to answer if relevant."
+                    )
+        except Exception:  # noqa: BLE001 — no internet, continue without it
+            web_ctx = ""
+
         system = SYSTEM_EN if mode == "en" else SYSTEM_NL
+        if web_ctx:
+            system += web_ctx
         result = default_adapter.generate(user, system=system, temperature=0.3)
         tag = f"({result.provider}, {result.model})"
         print(f"\nNOVA {tag}: {result.text}\n")
