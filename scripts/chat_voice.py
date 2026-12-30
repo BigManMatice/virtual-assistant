@@ -118,16 +118,27 @@ class SpeechToText:
 
         def _record() -> None:
             try:
-                audio = sd.rec(
-                    int(seconds * self.sample_rate),
+                frames_needed = int(seconds * self.sample_rate)
+                audio = np.zeros(
+                    (frames_needed, self.channels), dtype=np.float32
+                )
+                frames_read = 0
+                with sd.InputStream(
                     samplerate=self.sample_rate,
                     channels=self.channels,
                     dtype="float32",
-                )
-                sd.wait()
-                # Pass the numpy array directly to transcribe() so faster-whisper
-                # skips PyAV's av.open() (which on Windows rejects metadata_errors).
-                audio_1d = audio.flatten().astype(np.float32)
+                ) as stream:
+                    while frames_read < frames_needed:
+                        remaining = frames_needed - frames_read
+                        chunk, _overflowed = stream.read(remaining)
+                        if len(chunk) > 0:
+                            end = frames_read + len(chunk)
+                            audio[frames_read:end] = chunk
+                            frames_read = end
+                audio_1d = audio[:frames_read].flatten().astype(np.float32)
+                if frames_read == 0 or not np.any(audio_1d):
+                    result["text"] = ""
+                    return
                 segments, _ = self._model.transcribe(audio_1d, beam_size=5)
                 result["text"] = " ".join(seg.text for seg in segments).strip()
             except KeyboardInterrupt:
@@ -137,7 +148,9 @@ class SpeechToText:
 
         thread = threading.Thread(target=_record, daemon=True)
         thread.start()
-        thread.join(timeout=seconds + 2)
+        # Allow plenty of time: recording (seconds) + Whisper CPU transcription
+        # (can take several seconds on int8). No rush — user can Ctrl+C to skip.
+        thread.join(timeout=max(seconds * 4, 20))
 
         if thread.is_alive():
             print("\n[Recording timed out — switching to typed input]")
