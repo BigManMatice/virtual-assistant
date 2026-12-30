@@ -147,11 +147,25 @@ class WebSearchTool(Tool):
                 html_text = resp.read().decode("utf-8", errors="replace")
 
             results = []
+            # DuckDuckGo lite encodes result links as //duckduckgo.com/l/?uddg=<urlencoded>
             for m in re.finditer(
-                r'<a rel="nofollow" href="([^"]+)">([^<]+)</a>', html_text
+                r'<a[^>]+href="([^"]+)"[^>]*>([^<]+)</a>', html_text
             ):
-                link = html.unescape(m.group(1))
-                title = html.unescape(m.group(2))
+                raw_link = html.unescape(m.group(1))
+                title = html.unescape(m.group(2)).strip()
+                # Skip nav/utility links
+                if not title or title.lower() in {
+                    "all", "images", "videos", "news", "shopping", "maps", "more",
+                    "settings", "help", "about", "privacy", "terms",
+                }:
+                    continue
+                # Decode DuckDuckGo redirect: //duckduckgo.com/l/?uddg=<url>
+                if raw_link.startswith("//duckduckgo.com/l/?"):
+                    qs = urllib.parse.urlparse("https:" + raw_link).query
+                    params = urllib.parse.parse_qs(qs)
+                    link = params.get("uddg", [raw_link])[0]
+                else:
+                    link = raw_link
                 results.append((title, link))
 
             if not results:
