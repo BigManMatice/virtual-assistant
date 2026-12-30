@@ -89,6 +89,8 @@ Milestones map 1:1 to Phases 0–10. Each milestone has exit criteria pulled fro
 
 ## 5. Phase 4 — OpenUltron/OpenJarvis audit and prototypes
 
+**Decision (ADR-006):** OpenUltron/OpenJarvis is an **architectural reference only** — no code copying, no importing internals, no OpenUltron as NOVA supervisor. Narrow adapter to documented SDK/API only, after audit.
+
 **Exit criteria:** pinned commit audited in disposable VM; prototype voice, screen perception, desktop control separately; NOVA adapters built only after security/reliability tests; platform limitations and licence obligations documented.
 
 **Issues:**
