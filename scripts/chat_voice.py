@@ -15,13 +15,10 @@ Commands: /lang en|nl | /quit
 from __future__ import annotations
 
 import platform
-import tempfile
 import threading
-from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
-import soundfile as sf
 
 from nova.llm.adapter import default_adapter
 
@@ -114,7 +111,7 @@ class SpeechToText:
         if not self._ensure_model():
             return ""
 
-        print(f"🎙️  Listening ({seconds:.0f}s)... (Ctrl+C to skip to typing)")
+        print(f"[Listening ({seconds:.0f}s)... Ctrl+C to skip to typing]")
 
         result = {"text": ""}
         error = {"exc": None}
@@ -128,14 +125,11 @@ class SpeechToText:
                     dtype="float32",
                 )
                 sd.wait()
-                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-                    tmp_path = tmp.name
-                try:
-                    sf.write(tmp_path, audio, self.sample_rate)
-                    segments, _ = self._model.transcribe(tmp_path, beam_size=5)
-                    result["text"] = " ".join(seg.text for seg in segments).strip()
-                finally:
-                    Path(tmp_path).unlink(missing_ok=True)
+                # Pass the numpy array directly to transcribe() so faster-whisper
+                # skips PyAV's av.open() (which on Windows rejects metadata_errors).
+                audio_1d = audio.flatten().astype(np.float32)
+                segments, _ = self._model.transcribe(audio_1d, beam_size=5)
+                result["text"] = " ".join(seg.text for seg in segments).strip()
             except KeyboardInterrupt:
                 result["text"] = "__keyboard_interrupt__"
             except Exception as exc:  # noqa: BLE001
