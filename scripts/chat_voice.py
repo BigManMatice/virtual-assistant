@@ -169,7 +169,11 @@ class SpeechToText:
                 if frames_read == 0 or not np.any(audio_1d):
                     result["text"] = ""
                     return
-                segments, _ = self._model.transcribe(audio_1d, beam_size=5)
+                # language=None lets the multilingual Whisper model auto-detect
+                # Dutch vs English (and other languages) on every utterance.
+                segments, _ = self._model.transcribe(
+                    audio_1d, beam_size=5, language=None
+                )
                 result["text"] = " ".join(seg.text for seg in segments).strip()
             except KeyboardInterrupt:
                 result["text"] = "__keyboard_interrupt__"
