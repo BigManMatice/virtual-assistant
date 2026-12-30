@@ -1,0 +1,68 @@
+"""Database session and engine for NOVA.
+
+Uses SQLite for the Phase 1 prototype (per ADR-002) and can switch to
+PostgreSQL by changing NOVA_DATABASE_URL.
+"""
+
+from sqlalchemy import create_engine, MetaData
+from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
+
+from nova.config import settings
+
+# Naming convention keeps constraint/index names deterministic across
+# environments and makes Alembic autogenerate output stable.
+convention = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+class Base(DeclarativeBase):
+    """Base class for all NOVA SQLAlchemy models."""
+
+    metadata = MetaData(naming_convention=convention)
+
+
+_engine = None
+_session_factory = None
+
+
+def get_engine():
+    """Create and cache the SQLAlchemy engine."""
+    global _engine
+    if _engine is None:
+        connect_args = {}
+        if settings.nova_database_url.startswith("sqlite"):
+            connect_args["check_same_thread"] = False
+        _engine = create_engine(
+            settings.nova_database_url,
+            connect_args=connect_args,
+            echo=settings.nova_log_level == "DEBUG",
+        )
+    return _engine
+
+
+def get_session_factory() -> sessionmaker:
+    """Create and cache the session factory."""
+    global _session_factory
+    if _session_factory is None:
+        _session_factory = sessionmaker(
+            bind=get_engine(),
+            autoflush=False,
+            autocommit=False,
+        )
+    return _session_factory
+
+
+def get_session() -> Session:
+    """Return a new database session. Caller is responsible for closing it."""
+    return get_session_factory()()
+
+
+def init_db():
+    """Create all tables. For Phase 1 prototype use only; Alembic migrations
+    are the production path."""
+    Base.metadata.create_all(bind=get_engine())
