@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     )
     nova_secret_backend: str = Field(default="os_keyring")
     nova_default_model: str = Field(default="local-default")
+    nova_default_model_endpoint: str = Field(default="http://localhost:11434")
     nova_allow_paid_providers: bool = Field(default=False)
     nova_max_spend_eur: float = Field(default=0.0)
     nova_api_host: str = Field(default="127.0.0.1")

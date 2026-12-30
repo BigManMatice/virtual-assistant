@@ -1,0 +1,147 @@
+"""Durable task queue — database-backed, single-leaser per task.
+
+Tasks flow: PENDING -> READY (enqueue) -> LEASED (dequeue) -> RUNNING ->
+SUCCEEDED / RETRYABLE_FAILURE / PERMANENT_FAILURE / WAITING_APPROVAL.
+
+A task is leased to a single processor at a time; lease expiry is not
+implemented in this Phase 1 slice (simple in-process polling loop).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from nova.database import get_session
+from nova.models.enums import TaskStatus
+from nova.models.task import Task
+
+logger = logging.getLogger("nova.queue")
+
+
+class QueueService:
+    """Durable queue backed by the tasks table."""
+
+    def __init__(self, session: Session | None = None) -> None:
+        self._session = session
+
+    @property
+    def session(self) -> Session:
+        if self._session is None:
+            self._session = get_session()
+        return self._session
+
+    def enqueue(self, task: Task) -> None:
+        """Mark a PENDING task as READY for processing."""
+        if task.status != TaskStatus.PENDING:
+            raise ValueError(
+                f"Cannot enqueue task {task.id} in status {task.status}"
+            )
+        task.transition(TaskStatus.READY)
+        self.session.add(task)
+        self.session.commit()
+        logger.info("Enqueued task %s (%s)", task.id, task.title)
+
+    def dequeue(self) -> Task | None:
+        """Claim the next READY task, marking it LEASED.
+
+        Returns None when the queue is empty.
+        """
+        task = (
+            self.session.query(Task)
+            .filter_by(status=TaskStatus.READY)
+            .order_by(Task.created_at.asc())
+            .first()
+        )
+        if task is None:
+            return None
+        task.transition(TaskStatus.LEASED)
+        self.session.add(task)
+        self.session.commit()
+        logger.info("Leased task %s (%s)", task.id, task.title)
+        return task
+
+    def complete(self, task: Task, output: dict[str, Any] | None = None) -> None:
+        """Mark a LEASED/RUNNING task as SUCCEEDED and store output."""
+        if task.status not in (TaskStatus.LEASED, TaskStatus.RUNNING):
+            raise ValueError(
+                f"Cannot complete task {task.id} in status {task.status}"
+            )
+        if task.status == TaskStatus.LEASED:
+            task.transition(TaskStatus.RUNNING)
+        task.transition(TaskStatus.SUCCEEDED)
+        if output is not None:
+            task.output_json = output
+        self.session.add(task)
+        self.session.commit()
+        logger.info("Completed task %s (%s)", task.id, task.title)
+
+    def fail(
+        self,
+        task: Task,
+        error_code: str,
+        retryable: bool = True,
+        output: dict[str, Any] | None = None,
+    ) -> None:
+        """Mark a task as failed. Retryable failures go back to READY."""
+        if task.status not in (TaskStatus.LEASED, TaskStatus.RUNNING):
+            raise ValueError(
+                f"Cannot fail task {task.id} in status {task.status}"
+            )
+        if task.status == TaskStatus.LEASED:
+            task.transition(TaskStatus.RUNNING)
+        if retryable:
+            task.transition(TaskStatus.RETRYABLE_FAILURE)
+            logger.warning(
+                "Task %s (%s) failed retryably: %s", task.id, task.title, error_code
+            )
+        else:
+            task.transition(TaskStatus.PERMANENT_FAILURE)
+            logger.error(
+                "Task %s (%s) failed permanently: %s", task.id, task.title, error_code
+            )
+        if output is not None:
+            task.output_json = output
+        self.session.add(task)
+        self.session.commit()
+
+    def waiting_approval(self, task: Task) -> None:
+        """Mark a task as waiting for approval before it can run."""
+        if task.status != TaskStatus.RUNNING:
+            raise ValueError(
+                f"Cannot set waiting_approval on task {task.id} in status {task.status}"
+            )
+        task.transition(TaskStatus.WAITING_APPROVAL)
+        self.session.add(task)
+        self.session.commit()
+        logger.info("Task %s (%s) waiting for approval", task.id, task.title)
+
+    def process_once(
+        self,
+        handler: callable,
+    ) -> Task | None:
+        """Dequeue one task, run handler(task), then complete or fail it.
+
+        Returns the processed task or None if the queue was empty.
+        """
+        task = self.dequeue()
+        if task is None:
+            return None
+        try:
+            task.transition(TaskStatus.RUNNING)
+            self.session.add(task)
+            self.session.commit()
+            result = handler(task)
+            self.complete(task, output=result if isinstance(result, dict) else None)
+            return task
+        except Exception as exc:  # noqa: BLE001 — record and continue
+            logger.exception("Handler failed for task %s", task.id)
+            self.fail(task, error_code=type(exc).__name__, retryable=True)
+            return task
+
+    def close(self) -> None:
+        if self._session is not None:
+            self._session.close()
+            self._session = None
