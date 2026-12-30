@@ -36,16 +36,19 @@ WHISPER_MODEL = os.environ.get("NOVA_WHISPER_MODEL", "small")
 # Whisper model sizes: tiny (fastest, least accurate), base, small (default),
 # medium, large (slowest, most accurate). Larger = better STT accuracy.
 
-# Auto-detect a Piper voice model next to this script so TTS "just works"
-# without editing code. Looks for a <name>.onnx + <name>.onnx.json pair.
-_AUTO_MODEL: str | None = None
-_AUTO_CONFIG: str | None = None
+# Auto-detect Piper voice models next to this script so TTS "just works"
+# without editing code. Looks for <name>.onnx + <name>.onnx.json pairs and
+# tries to classify language from the filename (en_, nl_, etc.).
+_AUTO_VOICES: dict[str, tuple[str, str]] = {}
 for _candidate in Path(".").glob("*.onnx"):
     _config = _candidate.with_suffix(".onnx.json")
-    if _config.exists():
-        _AUTO_MODEL = str(_candidate)
-        _AUTO_CONFIG = str(_config)
-        break
+    if not _config.exists():
+        continue
+    _name = _candidate.stem  # e.g. en_US-lessac-medium
+    _lang = _name.split("_")[0].lower() if "_" in _name else "en"
+    _AUTO_VOICES[_lang] = (str(_candidate), str(_config))
+
+_DEFAULT_VOICE_LANG = next(iter(_AUTO_VOICES)) if _AUTO_VOICES else None
 
 # ---------------------------------------------------------------------------
 # Optional heavy deps (STT / TTS) — identical on Windows and Linux
@@ -204,46 +207,68 @@ class SpeechToText:
 # ---------------------------------------------------------------------------
 
 class TextToSpeech:
-    """Synthesize text to speech using Piper (offline neural voices)."""
+    """Synthesize text to speech using Piper (offline neural voices).
 
-    def __init__(
-        self,
-        model_path: str | None = None,
-        config_path: str | None = None,
-    ) -> None:
+    Loads one voice per detected language code (from filename prefix, e.g.
+    en_US-*.onnx → "en", nl_*.onnx → "nl") and switches between them based on
+    the language passed to say().
+    """
+
+    def __init__(self) -> None:
         self.enabled = _TTS_AVAILABLE
-        self._piper = None
-        self.sample_rate = 22050
+        self._voices: dict[str, object] = {}
+        self.sample_rates: dict[str, int] = {}
+        self.default_lang = _DEFAULT_VOICE_LANG
 
-        model_path = model_path or _AUTO_MODEL
-        config_path = config_path or _AUTO_CONFIG
+        if not self.enabled or not _AUTO_VOICES:
+            self.enabled = False
+            return
 
-        if self.enabled and model_path and config_path:
+        for lang, (model_path, config_path) in _AUTO_VOICES.items():
             try:
-                self._piper = piper.PiperVoice.load(model_path, config_path)
-                self.sample_rate = self._piper.config.sample_rate
-                print(f"[TTS voice loaded: {Path(model_path).name}]")
+                voice = piper.PiperVoice.load(model_path, config_path)
+                self._voices[lang] = voice
+                self.sample_rates[lang] = voice.config.sample_rate
+                print(f"[TTS voice loaded: {lang} → {Path(model_path).name}]")
             except Exception:  # noqa: BLE001
-                self.enabled = False
-                self._piper = None
-        elif self.enabled:
+                continue
+
+        if not self._voices:
             self.enabled = False
 
-    def say(self, text: str) -> None:
-        """Speak text aloud through the default audio device."""
-        if not self.enabled or self._piper is None:
+    def say(self, text: str, lang: str | None = None) -> None:
+        """Speak text aloud using the voice matching `lang` (e.g. "en" or "nl").
+
+        Falls back to the default voice if no voice for `lang` is loaded, and
+        falls back to any loaded voice if the default is missing too.
+        """
+        if not self.enabled:
             return
+
+        lang = lang or self.default_lang or "en"
+        voice = self._voices.get(lang)
+        if voice is None:
+            # try default, then any available voice
+            voice = self._voices.get(self.default_lang or "en")
+        if voice is None:
+            voice = next(iter(self._voices.values()), None)
+        if voice is None:
+            return
+
+        sample_rate = self.sample_rates.get(
+            lang, next(iter(self.sample_rates.values()), 22050)
+        )
 
         clean = text.replace("**", "").replace("*", "").replace("`", "")
         try:
-            chunks = list(self._piper.synthesize(clean))
+            chunks = list(voice.synthesize(clean))
             if not chunks:
                 return
             audio = np.concatenate(
                 [c.audio_float_array for c in chunks if c.audio_float_array is not None]
             ).astype(np.float32)
             if audio.size:
-                sd.play(audio, self.sample_rate)
+                sd.play(audio, sample_rate)
                 sd.wait()
         except Exception:  # noqa: BLE001 — TTS failure shouldn't kill chat
             pass
@@ -263,6 +288,9 @@ def main() -> None:
     print(f"OS: {platform.system()} {platform.release()}")
     print(f"STT: {'on' if stt.enabled else 'off — pip install faster-whisper'}")
     print(f"TTS: {'on' if tts.enabled else 'off — pip install piper-tts + voice model'}")
+    if tts.enabled:
+        langs = ", ".join(sorted(tts._voices.keys()))
+        print(f"TTS voices: {langs} (switches with /lang)")
     print("Tip: if the mic hangs, press Ctrl+C to switch to typed input.")
     print()
 
@@ -303,7 +331,7 @@ def main() -> None:
         result = default_adapter.generate(user, system=system, temperature=0.3)
         tag = f"({result.provider}, {result.model})"
         print(f"\nNOVA {tag}: {result.text}\n")
-        tts.say(result.text)
+        tts.say(result.text, lang=mode)
 
 
 if __name__ == "__main__":
