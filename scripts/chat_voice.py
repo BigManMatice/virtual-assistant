@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import platform
 import threading
+from pathlib import Path
 
 # Suppress tqdm's background monitor thread so Ctrl+C exit stays clean
 # (no "Exception ignored in atexit callback ... KeyboardInterrupt" noise).
@@ -34,6 +35,17 @@ from nova.llm.adapter import default_adapter
 WHISPER_MODEL = os.environ.get("NOVA_WHISPER_MODEL", "small")
 # Whisper model sizes: tiny (fastest, least accurate), base, small (default),
 # medium, large (slowest, most accurate). Larger = better STT accuracy.
+
+# Auto-detect a Piper voice model next to this script so TTS "just works"
+# without editing code. Looks for a <name>.onnx + <name>.onnx.json pair.
+_AUTO_MODEL: str | None = None
+_AUTO_CONFIG: str | None = None
+for _candidate in Path(".").glob("*.onnx"):
+    _config = _candidate.with_suffix(".onnx.json")
+    if _config.exists():
+        _AUTO_MODEL = str(_candidate)
+        _AUTO_CONFIG = str(_config)
+        break
 
 # ---------------------------------------------------------------------------
 # Optional heavy deps (STT / TTS) — identical on Windows and Linux
@@ -203,10 +215,14 @@ class TextToSpeech:
         self._piper = None
         self.sample_rate = 22050
 
+        model_path = model_path or _AUTO_MODEL
+        config_path = config_path or _AUTO_CONFIG
+
         if self.enabled and model_path and config_path:
             try:
                 self._piper = piper.PiperVoice.load(model_path, config_path)
                 self.sample_rate = self._piper.config.sample_rate
+                print(f"[TTS voice loaded: {Path(model_path).name}]")
             except Exception:  # noqa: BLE001
                 self.enabled = False
                 self._piper = None
