@@ -8,13 +8,15 @@ Run:
     python scripts/chat_voice.py
 
 You speak into the mic, NOVA speaks back.
-Commands: /lang en|nl | /voice on|off | /quit
+If the microphone isn't available, type your input instead.
+Commands: /lang en|nl | /quit
 """
 
 from __future__ import annotations
 
 import platform
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -71,45 +73,96 @@ SYSTEM_NL = (
 # ---------------------------------------------------------------------------
 
 class SpeechToText:
-    """Record audio from the microphone and transcribe with faster-whisper."""
+    """Record audio from the microphone and transcribe with faster-whisper.
+
+    Recording runs in a daemon thread with a timeout so it can never block
+    forever. Falls back to empty string (caller handles typed input).
+    """
 
     def __init__(self, model_size: str = "small", device: str = "cpu") -> None:
         self.enabled = _STT_AVAILABLE
         self._model = None
-        if self.enabled:
-            try:
-                self._model = WhisperModel(model_size, device=device, compute_type="int8")
-            except Exception:  # noqa: BLE001
-                self.enabled = False
-                self._model = None
+        self._model_size = model_size
+        self._device = device
         self.sample_rate = 16000
         self.channels = 1
 
+    def _ensure_model(self) -> bool:
+        """Load the Whisper model on first use (lazy, so startup is instant)."""
+        if self._model is not None:
+            return True
+        if not self.enabled:
+            return False
+        try:
+            print("[Loading STT model (first run, one-time)…]", flush=True)
+            self._model = WhisperModel(
+                self._model_size, device=self._device, compute_type="int8"
+            )
+            print("[STT model ready]", flush=True)
+            return True
+        except Exception:  # noqa: BLE001
+            self.enabled = False
+            self._model = None
+            return False
+
     def record(self, seconds: float = 5.0) -> str:
-        """Record `seconds` of audio and return transcribed text."""
-        if not self.enabled or self._model is None:
+        """Record `seconds` of audio and return transcribed text.
+
+        Returns "" if STT is disabled, the mic is unavailable, or recording
+        is interrupted/times out.
+        """
+        if not self._ensure_model():
             return ""
 
-        print(f"🎙️  Listening ({seconds:.0f}s)... ", end="", flush=True)
-        audio = sd.rec(
-            int(seconds * self.sample_rate),
-            samplerate=self.sample_rate,
-            channels=self.channels,
-            dtype="float32",
-        )
-        sd.wait()
-        print("done.")
+        print(f"🎙️  Listening ({seconds:.0f}s)... (Ctrl+C to skip to typing)")
 
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            tmp_path = tmp.name
-        try:
-            sf.write(tmp_path, audio, self.sample_rate)
-            segments, _ = self._model.transcribe(tmp_path, beam_size=5)
-            text = " ".join(seg.text for seg in segments).strip()
-        finally:
-            Path(tmp_path).unlink(missing_ok=True)
+        result = {"text": ""}
+        error = {"exc": None}
 
-        return text
+        def _record() -> None:
+            try:
+                audio = sd.rec(
+                    int(seconds * self.sample_rate),
+                    samplerate=self.sample_rate,
+                    channels=self.channels,
+                    dtype="float32",
+                )
+                sd.wait()
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                    tmp_path = tmp.name
+                try:
+                    sf.write(tmp_path, audio, self.sample_rate)
+                    segments, _ = self._model.transcribe(tmp_path, beam_size=5)
+                    result["text"] = " ".join(seg.text for seg in segments).strip()
+                finally:
+                    Path(tmp_path).unlink(missing_ok=True)
+            except KeyboardInterrupt:
+                result["text"] = "__keyboard_interrupt__"
+            except Exception as exc:  # noqa: BLE001
+                error["exc"] = exc
+
+        thread = threading.Thread(target=_record, daemon=True)
+        thread.start()
+        thread.join(timeout=seconds + 2)
+
+        if thread.is_alive():
+            print("\n[Recording timed out — switching to typed input]")
+            return ""
+
+        if result["text"] == "__keyboard_interrupt__":
+            print("\n[Recording cancelled — switching to typed input]")
+            raise KeyboardInterrupt
+
+        if error["exc"]:
+            print(f"\n[Microphone error: {error['exc']} — switching to typed input]")
+            return ""
+
+        if result["text"]:
+            print(f"[Heard: {result['text']}]")
+        else:
+            print("[Nothing heard — switching to typed input]")
+
+        return result["text"]
 
 
 # ---------------------------------------------------------------------------
@@ -144,9 +197,18 @@ class TextToSpeech:
             return
 
         clean = text.replace("**", "").replace("*", "").replace("`", "")
-        audio = np.fromiter(self._piper.synthesize(clean), dtype=np.float32)
-        sd.play(audio, self.sample_rate)
-        sd.wait()
+        try:
+            chunks = list(self._piper.synthesize(clean))
+            if not chunks:
+                return
+            audio = np.concatenate(
+                [c.audio_float_array for c in chunks if c.audio_float_array is not None]
+            ).astype(np.float32)
+            if audio.size:
+                sd.play(audio, self.sample_rate)
+                sd.wait()
+        except Exception:  # noqa: BLE001 — TTS failure shouldn't kill chat
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -159,16 +221,19 @@ def main() -> None:
 
     mode = "en"
     print("NOVA voice chat (cross-platform: Windows now, Linux later)")
-    print("Commands: /lang en|nl | /voice on|off | /quit")
+    print("Commands: /lang en|nl | /quit")
     print(f"OS: {platform.system()} {platform.release()}")
     print(f"STT: {'on' if stt.enabled else 'off — pip install faster-whisper'}")
     print(f"TTS: {'on' if tts.enabled else 'off — pip install piper-tts + voice model'}")
-    print("Speak into your microphone when prompted.")
+    print("Tip: if the mic hangs, press Ctrl+C to switch to typed input.")
     print()
 
     while True:
         try:
-            user = stt.record(seconds=5.0).strip()
+            try:
+                user = stt.record(seconds=5.0).strip()
+            except KeyboardInterrupt:
+                user = ""
             if not user:
                 try:
                     user = input("You (type): ").strip()
@@ -192,14 +257,8 @@ def main() -> None:
             mode = "nl"
             print("(antwoorden in het Nederlands)")
             continue
-        if user == "/voice on":
-            print("(voice is always on when TTS is configured)")
-            continue
-        if user == "/voice off":
-            print("(voice disabled — text only)")
-            continue
         if user.startswith("/lang") or user.startswith("/voice"):
-            print("Unknown command. Use: /lang en, /lang nl, /voice on, /voice off")
+            print("Unknown command. Use: /lang en, /lang nl, /quit")
             continue
 
         system = SYSTEM_EN if mode == "en" else SYSTEM_NL

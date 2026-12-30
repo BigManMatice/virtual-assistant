@@ -13,6 +13,10 @@ workspaces/
 backups/
 runtime/
 
+# Piper / TTS voice models (large binaries — download separately)
+*.onnx
+*.onnx.json
+
 # Python
 __pycache__/
 *.py[cod]
