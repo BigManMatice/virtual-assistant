@@ -34,9 +34,10 @@ SYSTEM_AUTO = (
 
 
 def main() -> None:
-    mode = "auto"
-    print("NOVA chat — type /quit to exit, /lang en|nl|auto to set language")
+    mode = "en"  # NOVA replies in English by default
+    print("NOVA chat — type /quit to exit, /lang en|nl|auto to set reply language")
     print(f"Model: {default_adapter.base_url}")
+    print("NOVA replies in English by default. Speak English or Dutch.")
     print()
 
     while True:

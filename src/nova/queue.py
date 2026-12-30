@@ -10,7 +10,8 @@ implemented in this Phase 1 slice (simple in-process polling loop).
 from __future__ import annotations
 
 import logging
-from typing import Any
+import time
+from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
@@ -140,6 +141,36 @@ class QueueService:
             logger.exception("Handler failed for task %s", task.id)
             self.fail(task, error_code=type(exc).__name__, retryable=True)
             return task
+
+    def run_polling_loop(
+        self,
+        handler: Callable[[Task], Any],
+        poll_interval_seconds: float = 2.0,
+        stop_after_empty: bool = False,
+    ) -> None:
+        """Continuously poll the queue and process READY tasks.
+
+        Runs until interrupted (Ctrl+C). Each iteration dequeues the next
+        READY task, runs handler(task), then commits the result.
+
+        Args:
+            handler: Callable that takes a Task and processes it.
+            poll_interval_seconds: Seconds to sleep when the queue is empty.
+            stop_after_empty: If True, stop after one empty poll (useful for tests).
+        """
+        logger.info("Starting queue polling loop (interval=%ss)", poll_interval_seconds)
+        while True:
+            task = self.dequeue()
+            if task is None:
+                if stop_after_empty:
+                    logger.info("Queue empty — stopping polling loop")
+                    return
+                time.sleep(poll_interval_seconds)
+                continue
+            try:
+                handler(task)
+            except Exception:  # noqa: BLE001 — keep polling on handler errors
+                logger.exception("Handler failed for task %s", task.id)
 
     def close(self) -> None:
         if self._session is not None:

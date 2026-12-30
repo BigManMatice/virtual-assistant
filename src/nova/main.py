@@ -34,6 +34,8 @@ from nova.models.task import Task
 from nova.models.task_attempt import TaskAttempt
 from nova.models.user import User
 from nova.queue import QueueService
+from nova.services.artifact import ArtifactService
+from nova.services.audit import AuditService
 
 logger = logging.getLogger("nova.main")
 
@@ -98,6 +100,7 @@ class QueueProcessOut(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     model: str | None = None
+    language: str = "en"  # "en" = English (default), "nl" = Dutch
 
 
 class ChatResponse(BaseModel):
@@ -175,6 +178,23 @@ def create_mission(payload: MissionCreate) -> MissionOut:
         session.commit()
         session.refresh(mission)
 
+        # Audit log mission creation
+        audit = AuditService(session=session)
+        audit.log_event(
+            mission_id=mission.id,
+            actor_type="user",
+            actor_id=str(requester_id),
+            event_type="mission_created",
+            target_type="mission",
+            target_id=str(mission.id),
+            result="ok",
+            metadata_redacted={
+                "title": payload.title,
+                "priority": payload.priority,
+                "risk_class": payload.risk_class,
+            },
+        )
+
         return MissionOut(
             id=str(mission.id),
             title=mission.title,
@@ -204,6 +224,9 @@ def get_mission(mission_id: str) -> dict:
         if mission is None:
             raise HTTPException(status_code=404, detail="Mission not found")
 
+        artifact_svc = ArtifactService(session=session)
+        artifacts = artifact_svc.list_artifacts(mission.id)
+
         tasks = [
             {
                 "id": str(t.id),
@@ -212,6 +235,7 @@ def get_mission(mission_id: str) -> dict:
                 "status": t.status.value,
                 "risk_class": t.risk_class,
                 "output_json": t.output_json,
+                "acceptance_criteria": t.acceptance_criteria,
             }
             for t in mission.tasks
         ]
@@ -223,6 +247,18 @@ def get_mission(mission_id: str) -> dict:
             "priority": mission.priority,
             "risk_class": mission.risk_class,
             "tasks": tasks,
+            "artifacts": [
+                {
+                    "id": str(a.id),
+                    "path_or_uri": a.path_or_uri,
+                    "media_type": a.media_type,
+                    "size_bytes": a.size_bytes,
+                    "sha256": a.sha256,
+                    "classification": a.classification,
+                    "created_at": a.created_at.isoformat() if a.created_at else None,
+                }
+                for a in artifacts
+            ],
         }
     finally:
         session.close()
@@ -275,6 +311,16 @@ def approve_task(task_id: str, payload: ApproveRequest) -> dict:
                 session.add(task)
                 session.commit()
 
+        # Audit log the approval decision
+        audit = AuditService(session=session)
+        audit.log_approval_decision(
+            mission_id=task.mission_id,
+            task_id=task.id,
+            decided_by=payload.decided_by or "system",
+            decision=decision.value,
+            reason=payload.reason,
+        )
+
         return {
             "approval_id": str(result.id),
             "decision": result.decision.value,
@@ -301,6 +347,18 @@ def process_queue() -> QueueProcessOut:
         session.add(task)
         session.commit()
 
+        # Audit: task started running
+        audit = AuditService(session=session)
+        audit.log_state_transition(
+            mission_id=task.mission_id,
+            task_id=task.id,
+            actor_type="system",
+            actor_id="scheduler",
+            event_type="task_started",
+            from_status="leased",
+            to_status="running",
+        )
+
         # Approval gate (RUNNING -> WAITING_APPROVAL is allowed)
         engine = ApprovalEngine(session=session)
         pending_approval = engine.gate_task(task)
@@ -309,6 +367,15 @@ def process_queue() -> QueueProcessOut:
             task.transition(TaskStatus.WAITING_APPROVAL)
             session.add(task)
             session.commit()
+            audit.log_state_transition(
+                mission_id=task.mission_id,
+                task_id=task.id,
+                actor_type="system",
+                actor_id="scheduler",
+                event_type="task_waiting_approval",
+                from_status="running",
+                to_status="waiting_approval",
+            )
             return QueueProcessOut(
                 processed=True,
                 task_id=str(task.id),
@@ -334,6 +401,19 @@ def process_queue() -> QueueProcessOut:
                         "latency_ms": result.get("latency_ms"),
                     },
                 )
+                # Store task output as an artifact
+                artifact_svc = ArtifactService(session=session)
+                output_text = result.get("output") or ""
+                artifact_path = f"tasks/{task.id}/output.txt"
+                artifact_svc.store_artifact(
+                    mission_id=task.mission_id,
+                    task_id=task.id,
+                    path_or_uri=artifact_path,
+                    media_type="text/plain",
+                    classification="internal",
+                )
+                # Note: artifact_path is virtual; store_artifact only computes
+                # sha256/size if the file exists on disk. For now we record the URI.
                 return QueueProcessOut(
                     processed=True,
                     task_id=str(task.id),
@@ -350,6 +430,16 @@ def process_queue() -> QueueProcessOut:
                         "output": result.get("output"),
                     },
                 )
+                audit.log_state_transition(
+                    mission_id=task.mission_id,
+                    task_id=task.id,
+                    actor_type="system",
+                    actor_id="scheduler",
+                    event_type="task_failed",
+                    from_status="running",
+                    to_status="retryable_failure",
+                    result="evaluation_failed",
+                )
                 return QueueProcessOut(
                     processed=True,
                     task_id=str(task.id),
@@ -358,6 +448,16 @@ def process_queue() -> QueueProcessOut:
                 )
         except Exception as exc:  # noqa: BLE001
             queue.fail(task, error_code=type(exc).__name__, retryable=True)
+            audit.log_state_transition(
+                mission_id=task.mission_id,
+                task_id=task.id,
+                actor_type="system",
+                actor_id="scheduler",
+                event_type="task_failed",
+                from_status="running",
+                to_status="retryable_failure",
+                result="error",
+            )
             return QueueProcessOut(
                 processed=True,
                 task_id=str(task.id),
@@ -368,15 +468,77 @@ def process_queue() -> QueueProcessOut:
         session.close()
 
 
+class PlanRequest(BaseModel):
+    mission_id: str
+
+
+class PlanResponse(BaseModel):
+    mission_id: str
+    status: str
+    task_count: int
+    tasks: list[dict]
+
+
+@app.post("/api/v1/missions/{mission_id}/plan", tags=["missions"], response_model=PlanResponse)
+def plan_mission(mission_id: str) -> PlanResponse:
+    """Use the Planner agent to break a mission into concrete tasks."""
+    try:
+        uid = UUID(mission_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid mission id") from exc
+
+    session = get_session()
+    try:
+        mission = session.query(Mission).filter_by(id=uid).first()
+        if mission is None:
+            raise HTTPException(status_code=404, detail="Mission not found")
+
+        agent_svc = AgentService(session=session, adapter=default_adapter)
+        tasks = agent_svc.plan_mission(
+            mission_id=mission.id,
+            mission_title=mission.title,
+            mission_objective=mission.objective,
+        )
+
+        return PlanResponse(
+            mission_id=str(mission.id),
+            status=mission.status.value,
+            task_count=len(tasks),
+            tasks=[
+                {
+                    "id": str(t.id),
+                    "title": t.title,
+                    "objective": t.objective,
+                    "status": t.status.value,
+                    "acceptance_criteria": t.acceptance_criteria,
+                }
+                for t in tasks
+            ],
+        )
+    finally:
+        session.close()
+
+
 @app.post("/api/v1/chat", tags=["chat"], response_model=ChatResponse)
 def chat(payload: ChatRequest) -> ChatResponse:
     """Chat with NOVA — sends your message to the local model (Ollama, or mock
-    fallback when Ollama is unavailable). Zero spend by default."""
-    system = (
-        "You are NOVA, a local-first personal AI assistant. You are helpful, "
-        "concise, and privacy-focused. You run entirely on the user's own "
-        "hardware unless they explicitly opt into paid providers."
-    )
+    fallback when Ollama is unavailable). Zero spend by default.
+
+    Replies in English by default; set language="nl" to reply in Dutch.
+    """
+    if payload.language == "nl":
+        system = (
+            "Je bent NOVA, een lokale, op privacy gerichte persoonlijke AI-assistent. "
+            "Je bent behulpzaam, bondig en draait volledig op de eigen hardware van de "
+            "gebruiker. Reageer altijd in het Nederlands tenzij de gebruiker om Engels vraagt."
+        )
+    else:
+        system = (
+            "You are NOVA, a local-first personal AI assistant. You are helpful, "
+            "concise, and privacy-focused. You run entirely on the user's own "
+            "hardware unless they explicitly opt into paid providers. "
+            "Always reply in English unless the user asks you to use Dutch."
+        )
     result = default_adapter.generate(
         payload.message,
         model=payload.model,
