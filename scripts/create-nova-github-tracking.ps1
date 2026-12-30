@@ -24,7 +24,8 @@ foreach ($m in $data.milestones) {
     Write-Host "==> Creating milestone: $milestoneTitle" -ForegroundColor Yellow
 
     # Create milestone via REST API (ignore if already exists)
-    $mResult = gh api --method POST "repos/$repo/milestones" -f title="$milestoneTitle" -f body="$milestoneDesc" 2>&1
+    $payload = @{ title = $milestoneTitle; body = $milestoneDesc } | ConvertTo-Json
+    $mResult = echo $payload | gh api --method POST "repos/$repo/milestones" --input - 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  (milestone may already exist or creation failed)" -ForegroundColor DarkGray
     }
