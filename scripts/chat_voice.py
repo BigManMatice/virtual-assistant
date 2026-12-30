@@ -35,11 +35,16 @@ except ImportError:  # pragma: no cover
     _STT_AVAILABLE = False
 
 try:
-    import piper
+    import piper_tts as piper
 
     _TTS_AVAILABLE = True
 except ImportError:  # pragma: no cover
-    _TTS_AVAILABLE = False
+    try:
+        import piper  # type: ignore[no-redef]  # older package name
+
+        _TTS_AVAILABLE = True
+    except ImportError:
+        _TTS_AVAILABLE = False
 
 
 # ---------------------------------------------------------------------------
