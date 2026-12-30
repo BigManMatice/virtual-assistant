@@ -14,13 +14,26 @@ Commands: /lang en|nl | /quit
 
 from __future__ import annotations
 
+import os
 import platform
 import threading
+
+# Suppress tqdm's background monitor thread so Ctrl+C exit stays clean
+# (no "Exception ignored in atexit callback ... KeyboardInterrupt" noise).
+os.environ.setdefault("TQDM_DISABLE", "1")
 
 import numpy as np
 import sounddevice as sd
 
 from nova.llm.adapter import default_adapter
+
+# ---------------------------------------------------------------------------
+# Configuration (override via environment, no code edit needed)
+# ---------------------------------------------------------------------------
+
+WHISPER_MODEL = os.environ.get("NOVA_WHISPER_MODEL", "small")
+# Whisper model sizes: tiny (fastest, least accurate), base, small (default),
+# medium, large (slowest, most accurate). Larger = better STT accuracy.
 
 # ---------------------------------------------------------------------------
 # Optional heavy deps (STT / TTS) — identical on Windows and Linux
@@ -54,14 +67,16 @@ SYSTEM_EN = (
     "You are NOVA. You ALWAYS reply in English only. "
     "Even if the user writes in Dutch, you must reply in English. "
     "Never reply in Dutch unless the user explicitly says 'reply in Dutch'. "
-    "You are helpful, concise, and privacy-focused. You run on the user's own hardware."
+    "You are helpful, concise, and privacy-focused. You run on the user's own hardware. "
+    "For math or reasoning questions, think step by step and give the exact answer."
 )
 
 SYSTEM_NL = (
     "Je bent NOVA. Je antwoordt in het Nederlands omdat de gebruiker "
     "expliciet om het Nederlands heeft gevraagd. "
     "Je bent behulpzaam, bondig en privacygericht. "
-    "Je draait op de eigen hardware van de gebruiker."
+    "Je draait op de eigen hardware van de gebruiker. "
+    "Denk stap-voor-stap bij reken- en redenvragen en geef het exacte antwoord."
 )
 
 
@@ -76,7 +91,7 @@ class SpeechToText:
     forever. Falls back to empty string (caller handles typed input).
     """
 
-    def __init__(self, model_size: str = "small", device: str = "cpu") -> None:
+    def __init__(self, model_size: str = WHISPER_MODEL, device: str = "cpu") -> None:
         self.enabled = _STT_AVAILABLE
         self._model = None
         self._model_size = model_size
@@ -269,7 +284,7 @@ def main() -> None:
             continue
 
         system = SYSTEM_EN if mode == "en" else SYSTEM_NL
-        result = default_adapter.generate(user, system=system, temperature=0.7)
+        result = default_adapter.generate(user, system=system, temperature=0.3)
         tag = f"({result.provider}, {result.model})"
         print(f"\nNOVA {tag}: {result.text}\n")
         tts.say(result.text)
