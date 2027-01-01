@@ -10,17 +10,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from nova.database import get_session
 from nova.models.approval import Approval
 from nova.models.enums import ApprovalStatus, RiskClass
 from nova.models.mission import Mission
 from nova.models.task import Task
+from nova.services.base import BaseService
 
 logger = logging.getLogger("nova.approval")
 
@@ -34,17 +34,11 @@ def _as_uuid(value: Any) -> UUID:
 DEFAULT_TTL_SECONDS = 3600  # 1 hour
 
 
-class ApprovalEngine:
+class ApprovalEngine(BaseService):
     """Create, decide, and check approvals for tasks."""
 
     def __init__(self, session: Session | None = None) -> None:
-        self._session = session
-
-    @property
-    def session(self) -> Session:
-        if self._session is None:
-            self._session = get_session()
-        return self._session
+        super().__init__(session)
 
     @staticmethod
     def action_hash(action_summary: str, payload: dict[str, Any] | None = None) -> str:
@@ -140,7 +134,7 @@ class ApprovalEngine:
 
         approval.decision = decision
         approval.decided_by = _as_uuid(decided_by) if decided_by else None
-        approval.decided_at = datetime.now(timezone.utc)
+        approval.decided_at = datetime.now(UTC)
         approval.decision_reason = decision_reason
         self.session.add(approval)
         self.session.commit()
@@ -173,7 +167,3 @@ class ApprovalEngine:
             proposed_by="scheduler",
         )
 
-    def close(self) -> None:
-        if self._session is not None:
-            self._session.close()
-            self._session = None

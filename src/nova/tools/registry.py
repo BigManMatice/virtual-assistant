@@ -76,7 +76,7 @@ class ReadFileTool(Tool):
     def call(self, arguments: dict[str, Any]) -> ToolResult:
         try:
             path = self._resolve(arguments["path"])
-            with open(path, "r", encoding="utf-8") as fh:
+            with open(path, encoding="utf-8") as fh:
                 return ToolResult(ok=True, output=fh.read())
         except FileNotFoundError:
             return ToolResult(ok=False, error="file not found")
@@ -139,11 +139,11 @@ class WebSearchTool(Tool):
                 "https://lite.duckduckgo.com/lite/?"
                 + urllib.parse.urlencode({"q": query})
             )
-            req = urllib.request.Request(
+            req = urllib.request.Request(  # noqa: S310
                 url,
                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
                 html_text = resp.read().decode("utf-8", errors="replace")
 
             results = []

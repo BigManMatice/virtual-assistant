@@ -9,6 +9,15 @@ Phase 0 — Inventory and foundations (in progress)
 ## Quick start
 
 ```powershell
+# Create and activate the dedicated NOVA virtual environment
+python -m venv .venv-nova
+.\.venv-nova\Scripts\Activate.ps1
+
+# Install NOVA and all dependencies
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m pip install -e .
+
 # Create .env from example
 copy .env.example .env
 
@@ -23,6 +32,11 @@ python -m pytest
 ```
 
 Health check: http://127.0.0.1:8000/api/v1/health
+
+Dashboard: http://127.0.0.1:8000/dashboard
+
+The dashboard provides live mission, task, agent, approval, model, and activity
+views. Emergency stop and pause controls update the NOVA runtime state.
 
 ## Repository structure
 

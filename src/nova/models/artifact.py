@@ -1,10 +1,18 @@
 """Artifact model — output file or report."""
 
+from __future__ import annotations
+
 import uuid
-from sqlalchemy import String, ForeignKey, JSON, BigInteger
+from typing import TYPE_CHECKING
+
+from sqlalchemy import BigInteger, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nova.models.base import BaseModel
+
+if TYPE_CHECKING:
+    from nova.models.mission import Mission
+    from nova.models.task import Task
 
 
 class Artifact(BaseModel):
@@ -23,8 +31,8 @@ class Artifact(BaseModel):
     classification: Mapped[str] = mapped_column(String(64), default="internal", nullable=False)
 
     # Relationships
-    mission: Mapped["Mission"] = relationship("Mission", back_populates="artifacts")
-    task: Mapped["Task | None"] = relationship("Task", back_populates="artifacts")
+    mission: Mapped[Mission] = relationship("Mission", back_populates="artifacts")
+    task: Mapped[Task | None] = relationship("Task", back_populates="artifacts")
 
     def __repr__(self) -> str:
         return f"<Artifact(id={self.id}, path={self.path_or_uri})>"

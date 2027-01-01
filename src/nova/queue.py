@@ -11,28 +11,23 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from sqlalchemy.orm import Session
 
-from nova.database import get_session
 from nova.models.enums import TaskStatus
 from nova.models.task import Task
+from nova.services.base import BaseService
 
 logger = logging.getLogger("nova.queue")
 
 
-class QueueService:
+class QueueService(BaseService):
     """Durable queue backed by the tasks table."""
 
     def __init__(self, session: Session | None = None) -> None:
-        self._session = session
-
-    @property
-    def session(self) -> Session:
-        if self._session is None:
-            self._session = get_session()
-        return self._session
+        super().__init__(session)
 
     def enqueue(self, task: Task) -> None:
         """Mark a PENDING task as READY for processing."""
@@ -172,7 +167,3 @@ class QueueService:
             except Exception:  # noqa: BLE001 — keep polling on handler errors
                 logger.exception("Handler failed for task %s", task.id)
 
-    def close(self) -> None:
-        if self._session is not None:
-            self._session.close()
-            self._session = None

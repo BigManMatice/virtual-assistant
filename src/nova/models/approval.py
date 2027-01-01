@@ -1,12 +1,21 @@
 """Approval model — time-bounded authorisation for an exact proposed action."""
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
-from sqlalchemy import String, Text, ForeignKey, JSON, DateTime, Boolean
+from typing import TYPE_CHECKING
+
+from sqlalchemy import ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nova.models.base import BaseModel
 from nova.models.enums import ApprovalStatus
+
+if TYPE_CHECKING:
+    from nova.models.mission import Mission
+    from nova.models.task import Task
+    from nova.models.user import User
 
 
 class Approval(BaseModel):
@@ -37,9 +46,9 @@ class Approval(BaseModel):
     single_use: Mapped[bool] = mapped_column(default=True, nullable=False)
 
     # Relationships
-    mission: Mapped["Mission"] = relationship("Mission", back_populates="approvals")
-    task: Mapped["Task | None"] = relationship("Task", back_populates="approvals")
-    decided_by_user: Mapped["User | None"] = relationship(
+    mission: Mapped[Mission] = relationship("Mission", back_populates="approvals")
+    task: Mapped[Task | None] = relationship("Task", back_populates="approvals")
+    decided_by_user: Mapped[User | None] = relationship(
         "User", back_populates="approvals", foreign_keys=[decided_by]
     )
 

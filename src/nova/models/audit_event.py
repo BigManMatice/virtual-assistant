@@ -1,10 +1,18 @@
 """AuditEvent model — security and action history."""
 
+from __future__ import annotations
+
 import uuid
-from sqlalchemy import String, ForeignKey, JSON, DateTime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import JSON, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nova.models.base import BaseModel
+
+if TYPE_CHECKING:
+    from nova.models.mission import Mission
+    from nova.models.task import Task
 
 
 class AuditEvent(BaseModel):
@@ -27,8 +35,8 @@ class AuditEvent(BaseModel):
     metadata_redacted: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Relationships
-    mission: Mapped["Mission | None"] = relationship("Mission", back_populates="audit_events")
-    task: Mapped["Task | None"] = relationship("Task", back_populates="audit_events")
+    mission: Mapped[Mission | None] = relationship("Mission", back_populates="audit_events")
+    task: Mapped[Task | None] = relationship("Task", back_populates="audit_events")
 
     __table_args__ = (
         {"sqlite_autoincrement": True},

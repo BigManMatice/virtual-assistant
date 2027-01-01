@@ -1,8 +1,9 @@
 """Agent model — specialist definition and runtime identity."""
 
 import uuid
-from sqlalchemy import String, JSON, Integer
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from sqlalchemy import Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
 
 from nova.models.base import BaseModel
 

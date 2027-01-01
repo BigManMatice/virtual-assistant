@@ -1,12 +1,19 @@
 """TaskAttempt model — one execution attempt of a task."""
 
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
-from sqlalchemy import String, Text, ForeignKey, Integer, JSON, DateTime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nova.models.base import BaseModel
 from nova.models.enums import TaskAttemptOutcome
+
+if TYPE_CHECKING:
+    from nova.models.task import Task
 
 
 class TaskAttempt(BaseModel):
@@ -28,7 +35,7 @@ class TaskAttempt(BaseModel):
     trace_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # Relationships
-    task: Mapped["Task"] = relationship("Task", back_populates="attempts")
+    task: Mapped[Task] = relationship("Task", back_populates="attempts")
 
     def __repr__(self) -> str:
         return f"<TaskAttempt(id={self.id}, task_id={self.task_id}, outcome={self.outcome})>"

@@ -1,11 +1,22 @@
 """Mission model with state machine."""
 
+from __future__ import annotations
+
 import uuid
-from sqlalchemy import String, Text, ForeignKey, Index
+from typing import TYPE_CHECKING
+
+from sqlalchemy import ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nova.models.base import BaseModel, utc_now
 from nova.models.enums import MissionStatus
+
+if TYPE_CHECKING:
+    from nova.models.approval import Approval
+    from nova.models.artifact import Artifact
+    from nova.models.audit_event import AuditEvent
+    from nova.models.task import Task
+    from nova.models.user import User
 
 
 class Mission(BaseModel):
@@ -24,17 +35,17 @@ class Mission(BaseModel):
     deadline_at: Mapped[str | None] = mapped_column(String, nullable=True)  # stored as ISO string
 
     # Relationships
-    requester: Mapped["User"] = relationship("User", back_populates="missions")
-    tasks: Mapped[list["Task"]] = relationship(
+    requester: Mapped[User] = relationship("User", back_populates="missions")
+    tasks: Mapped[list[Task]] = relationship(
         "Task", back_populates="mission", cascade="all, delete-orphan"
     )
-    approvals: Mapped[list["Approval"]] = relationship(
+    approvals: Mapped[list[Approval]] = relationship(
         "Approval", back_populates="mission", cascade="all, delete-orphan"
     )
-    artifacts: Mapped[list["Artifact"]] = relationship(
+    artifacts: Mapped[list[Artifact]] = relationship(
         "Artifact", back_populates="mission", cascade="all, delete-orphan"
     )
-    audit_events: Mapped[list["AuditEvent"]] = relationship(
+    audit_events: Mapped[list[AuditEvent]] = relationship(
         "AuditEvent", back_populates="mission", cascade="all, delete-orphan"
     )
 

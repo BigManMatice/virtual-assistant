@@ -9,29 +9,19 @@ from __future__ import annotations
 
 import hashlib
 import os
-from datetime import datetime, timezone
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from nova.config import settings
 from nova.models.artifact import Artifact
+from nova.services.base import BaseService
 
 
-class ArtifactService:
+class ArtifactService(BaseService):
     """Store and list artifacts tied to missions and tasks."""
 
     def __init__(self, session: Session | None = None) -> None:
-        self._session = session
-
-    @property
-    def session(self) -> Session:
-        if self._session is None:
-            from nova.database import get_session
-
-            self._session = get_session()
-        return self._session
+        super().__init__(session)
 
     def store_artifact(
         self,
@@ -86,7 +76,3 @@ class ArtifactService:
             .all()
         )
 
-    def close(self) -> None:
-        if self._session is not None:
-            self._session.close()
-            self._session = None

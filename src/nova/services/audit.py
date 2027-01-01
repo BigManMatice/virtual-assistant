@@ -11,21 +11,15 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from nova.database import get_session
 from nova.models.audit_event import AuditEvent
+from nova.services.base import BaseService
 
 
-class AuditService:
+class AuditService(BaseService):
     """Append-only audit event logger."""
 
     def __init__(self, session: Session | None = None) -> None:
-        self._session = session
-
-    @property
-    def session(self) -> Session:
-        if self._session is None:
-            self._session = get_session()
-        return self._session
+        super().__init__(session)
 
     def log_event(
         self,
@@ -144,7 +138,3 @@ class AuditService:
             },
         )
 
-    def close(self) -> None:
-        if self._session is not None:
-            self._session.close()
-            self._session = None

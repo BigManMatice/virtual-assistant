@@ -4,8 +4,10 @@ Uses SQLite for the Phase 1 prototype (per ADR-002) and can switch to
 PostgreSQL by changing NOVA_DATABASE_URL.
 """
 
-from sqlalchemy import create_engine, MetaData
-from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
+from pathlib import Path
+
+from sqlalchemy import MetaData, create_engine
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from nova.config import settings
 
@@ -34,6 +36,13 @@ def get_engine():
     """Create and cache the SQLAlchemy engine."""
     global _engine
     if _engine is None:
+        if settings.nova_database_url.startswith("sqlite:///"):
+            database_path = settings.nova_database_url.removeprefix("sqlite:///")
+            if database_path and database_path != ":memory:":
+                Path(database_path).expanduser().resolve().parent.mkdir(
+                    parents=True,
+                    exist_ok=True,
+                )
         connect_args = {}
         if settings.nova_database_url.startswith("sqlite"):
             connect_args["check_same_thread"] = False

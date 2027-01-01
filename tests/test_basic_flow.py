@@ -111,8 +111,6 @@ def test_approval_gate_for_high_risk_task():
     assert result["processed"] is True
     assert result["task_status"] == "waiting_approval"
     assert result["output"]["approval_required"] is True
-    approval_id = result["output"]["approval_id"]
-
     # Approve it
     resp = client.post(
         f"/api/v1/tasks/{task_id}/approve",

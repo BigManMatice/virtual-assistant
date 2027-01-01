@@ -15,17 +15,20 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import UTC
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from nova.database import get_session
-from nova.llm.adapter import ModelResponse, default_adapter
+from nova.config import settings
+from nova.llm.adapter import default_adapter
 from nova.models.enums import TaskAttemptOutcome, TaskStatus
 from nova.models.task import Task
 from nova.services.audit import AuditService
-from nova.tools.registry import get as get_tool, list_tools
+from nova.services.base import BaseService
+from nova.tools.registry import get as get_tool
+from nova.tools.registry import list_tools
 
 logger = logging.getLogger("nova.agent")
 
@@ -46,6 +49,110 @@ class Agent:
 # Canonical logical agents for basic NOVA.
 PLANNER = Agent(agent_id="planner-1", name="Planner", role="planner", concurrency_limit=1)
 EXECUTOR = Agent(agent_id="executor-1", name="Executor", role="executor", concurrency_limit=1)
+REVIEWER = Agent(agent_id="reviewer-1", name="Independent Reviewer", role="reviewer", concurrency_limit=1)
+
+
+class SupervisorTeam:
+    """Supervisor orchestration that delegates difficult work to subagents."""
+
+    def __init__(self, adapter=default_adapter) -> None:
+        self.adapter = adapter
+
+    @staticmethod
+    def is_task_request(message: str) -> bool:
+        lowered = message.lower()
+        task_markers = (
+            "aanmaken", "analyseer", "bouw", "controleer", "maak",
+            "plan", "onderzoek", "programme", "refactor", "research",
+            "review", "test", "write", "create", "build", "check",
+            "implement", "debug", "fix", "analyse",
+        )
+        return any(marker in lowered for marker in task_markers)
+
+    def answer(
+        self,
+        message: str,
+        language: str,
+    ) -> dict[str, str]:
+        """Answer directly or use independent subagents for substantive tasks."""
+        if not self.is_task_request(message):
+            system = (
+                "Je bent NOVA. Antwoord in het Nederlands."
+                if language == "nl"
+                else "You are NOVA. Answer in English."
+            )
+            response = self.adapter.generate(
+                message,
+                model=settings.nova_supervisor_model,
+                system=(
+                    system
+                    + " Be concise, factual, and distinguish assumptions "
+                    "from verified information."
+                ),
+                temperature=0.3,
+            )
+            return {
+                "response": response.text,
+                "model": response.model,
+                "provider": response.provider,
+            }
+
+        if language == "nl":
+            proposal_prompt = (
+                "Werk als zelfstandig uitvoerende specialist. Produceer een "
+                "concrete aanpak voor deze opdracht:\n\n"
+                + message
+            )
+            review_prompt_template = (
+                "Werk als onafhankelijke reviewer. Controleer deze aanpak op "
+                "juistheid, risico, ontbrekende verificatie en scope:\n\n{proposal}"
+            )
+            synthesis_system = (
+                "Je bent de NOVA Supervisor. Geef een Nederlandstalige synthese "
+                "gebaseerd op het voorstel en de onafhankelijke review."
+            )
+        else:
+            proposal_prompt = (
+                "Work as an independent implementation specialist. Produce a "
+                "concrete approach for this request:\n\n"
+                + message
+            )
+            review_prompt_template = (
+                "Work as an independent reviewer. Check this proposal for "
+                "correctness, risk, missing verification and scope:\n\n{proposal}"
+            )
+            synthesis_system = (
+                "You are the NOVA Supervisor. Produce an English synthesis "
+                "based on the proposal and independent review."
+            )
+
+        proposal = self.adapter.generate(
+            proposal_prompt,
+            model=settings.nova_subagent_model,
+            system="You are a specialist subagent for NOVA.",
+            temperature=0.3,
+        )
+        review = self.adapter.generate(
+            review_prompt_template.format(proposal=proposal.text),
+            model=settings.nova_subagent_model,
+            system="You are an independent reviewer subagent for NOVA.",
+            temperature=0.2,
+        )
+        synthesis = self.adapter.generate(
+            (
+                f"User request:\n{message}\n\n"
+                f"Subagent proposal:\n{proposal.text}\n\n"
+                f"Independent review:\n{review.text}"
+            ),
+            model=settings.nova_supervisor_model,
+            system=synthesis_system,
+            temperature=0.3,
+        )
+        return {
+            "response": synthesis.text,
+            "model": synthesis.model,
+            "provider": synthesis.provider,
+        }
 
 # Tool-call pattern: TOOL_CALL: tool_name: {"arg": "value"}
 _TOOL_CALL_RE = re.compile(
@@ -85,7 +192,7 @@ class Evaluator:
         return passes, text
 
 
-class AgentService:
+class AgentService(BaseService):
     """Orchestrates planning and execution of tasks via agents."""
 
     def __init__(
@@ -93,16 +200,10 @@ class AgentService:
         session: Session | None = None,
         adapter=default_adapter,
     ) -> None:
-        self._session = session
+        super().__init__(session)
         self.adapter = adapter
         self.evaluator = Evaluator(adapter=adapter)
         self.audit = AuditService(session=session)
-
-    @property
-    def session(self) -> Session:
-        if self._session is None:
-            self._session = get_session()
-        return self._session
 
     # ------------------------------------------------------------------
     # Planner
@@ -124,10 +225,10 @@ class AgentService:
             "numbered list of concrete, executable steps. Each step should be "
             "a single action with a clear outcome. For each step, also give a "
             "one-line acceptance criterion.\n\n"
-            f'Format each step as:\n'
-            f'  1. <step title>\n'
-            f'     Objective: <what to accomplish>\n'
-            f'     Acceptance: <how to verify it is done>\n\n'
+            f"Format each step as:\n"
+            f"  1. <step title>\n"
+            f"     Objective: <what to accomplish>\n"
+            f"     Acceptance: <how to verify it is done>\n\n"
             f"Mission: {mission_title}\n"
             f"Objective: {mission_objective}\n"
         )
@@ -143,7 +244,7 @@ class AgentService:
             block = block.strip()
             if not block:
                 continue
-            lines = [l.strip() for l in block.split("\n") if l.strip()]
+            lines = [line.strip() for line in block.split("\n") if line.strip()]
             if not lines:
                 continue
             title = lines[0]
@@ -172,8 +273,8 @@ class AgentService:
             self.session.refresh(t)
 
         # Transition mission DRAFT -> PLANNED
-        from nova.models.mission import Mission
         from nova.models.enums import MissionStatus
+        from nova.models.mission import Mission
 
         mission = self.session.query(Mission).filter_by(id=mission_id).first()
         if mission and mission.status == MissionStatus.DRAFT:
@@ -219,8 +320,9 @@ class AgentService:
         Returns a dict with keys: output, model, provider, token_in,
         token_out, cost_eur, latency_ms, passes, reason.
         """
+        from datetime import datetime
+
         from nova.models.task_attempt import TaskAttempt
-        from datetime import datetime, timezone
 
         available_tools = "\n".join(
             f"- {name}: {get_tool(name).description}"
@@ -303,8 +405,8 @@ class AgentService:
             task_id=task.id,
             agent_id=agent.agent_id,
             model_id=response.model,
-            started_at=datetime.now(timezone.utc),
-            ended_at=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
+            ended_at=datetime.now(UTC),
             outcome=TaskAttemptOutcome.SUCCESS if passes else TaskAttemptOutcome.FAILURE,
             error_code=None if passes else "evaluation_failed",
             token_in=response.token_in,
@@ -346,7 +448,3 @@ class AgentService:
             "reason": reason,
         }
 
-    def close(self) -> None:
-        if self._session is not None:
-            self._session.close()
-            self._session = None

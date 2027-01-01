@@ -1,11 +1,22 @@
 """Task model with state machine."""
 
+from __future__ import annotations
+
 import uuid
-from sqlalchemy import String, Text, ForeignKey, Index, JSON
+from typing import TYPE_CHECKING
+
+from sqlalchemy import JSON, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nova.models.base import BaseModel, utc_now
-from nova.models.enums import TaskStatus, RiskClass
+from nova.models.enums import TaskStatus
+
+if TYPE_CHECKING:
+    from nova.models.approval import Approval
+    from nova.models.artifact import Artifact
+    from nova.models.audit_event import AuditEvent
+    from nova.models.mission import Mission
+    from nova.models.task_attempt import TaskAttempt
 
 
 class Task(BaseModel):
@@ -32,26 +43,26 @@ class Task(BaseModel):
     timeout_seconds: Mapped[int] = mapped_column(default=900, nullable=False)
 
     # Relationships
-    mission: Mapped["Mission"] = relationship("Mission", back_populates="tasks")
-    parent_task: Mapped["Task | None"] = relationship(
+    mission: Mapped[Mission] = relationship("Mission", back_populates="tasks")
+    parent_task: Mapped[Task | None] = relationship(
         "Task",
         foreign_keys=[parent_task_id],
         remote_side=lambda: [Task.id],
         back_populates="subtasks",
     )
-    subtasks: Mapped[list["Task"]] = relationship(
+    subtasks: Mapped[list[Task]] = relationship(
         "Task", back_populates="parent_task", cascade="all, delete-orphan"
     )
-    attempts: Mapped[list["TaskAttempt"]] = relationship(
+    attempts: Mapped[list[TaskAttempt]] = relationship(
         "TaskAttempt", back_populates="task", cascade="all, delete-orphan"
     )
-    artifacts: Mapped[list["Artifact"]] = relationship(
+    artifacts: Mapped[list[Artifact]] = relationship(
         "Artifact", back_populates="task", cascade="all, delete-orphan"
     )
-    approvals: Mapped[list["Approval"]] = relationship(
+    approvals: Mapped[list[Approval]] = relationship(
         "Approval", back_populates="task", cascade="all, delete-orphan"
     )
-    audit_events: Mapped[list["AuditEvent"]] = relationship(
+    audit_events: Mapped[list[AuditEvent]] = relationship(
         "AuditEvent", back_populates="task", cascade="all, delete-orphan"
     )
 

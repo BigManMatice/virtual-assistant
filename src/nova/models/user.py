@@ -1,10 +1,17 @@
 """User model."""
 
-import uuid
-from sqlalchemy import String, Boolean
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from sqlalchemy import Boolean, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from nova.models.base import BaseModel
+
+if TYPE_CHECKING:
+    from nova.models.approval import Approval
+    from nova.models.mission import Mission
 
 
 class User(BaseModel):
@@ -17,10 +24,10 @@ class User(BaseModel):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # Relationships
-    missions: Mapped[list["Mission"]] = relationship(
+    missions: Mapped[list[Mission]] = relationship(
         "Mission", back_populates="requester", cascade="all, delete-orphan"
     )
-    approvals: Mapped[list["Approval"]] = relationship(
+    approvals: Mapped[list[Approval]] = relationship(
         "Approval", back_populates="decided_by_user", cascade="all, delete-orphan"
     )
 

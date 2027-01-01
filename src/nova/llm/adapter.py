@@ -9,7 +9,6 @@ tested end-to-end without any external service.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -41,7 +40,7 @@ class ModelAdapter:
     is False (the default), any attempt to route to a paid provider raises.
     """
 
-    def __init__(self, base_url: str | None = None, timeout: float = 30.0) -> None:
+    def __init__(self, base_url: str | None = None, timeout: float = 300.0) -> None:
         self.base_url = (base_url or settings.nova_default_model_endpoint or "http://localhost:11434").rstrip(
             "/"
         )
@@ -74,7 +73,7 @@ class ModelAdapter:
         Prefers Ollama. Falls back to a deterministic local mock when Ollama is
         unreachable so NOVA stays functional offline.
         """
-        model = model or settings.nova_default_model
+        model = model or settings.nova_supervisor_model
 
         if self._is_available():
             try:
@@ -82,7 +81,12 @@ class ModelAdapter:
             except Exception as exc:  # noqa: BLE001 — fall back to mock on any Ollama error
                 logger.warning("Ollama generation failed, falling back to mock: %s", exc)
 
-        return self._mock_generate(prompt, model=model, provider="mock")
+        return self._mock_generate(
+            prompt,
+            model=model,
+            provider="mock",
+            system=system,
+        )
 
     def _ollama_generate(
         self,
@@ -119,12 +123,23 @@ class ModelAdapter:
         )
 
     def _mock_generate(
-        self, prompt: str, model: str, provider: str = "mock"
+        self,
+        prompt: str,
+        model: str,
+        provider: str = "mock",
+        system: str | None = None,
     ) -> ModelResponse:
         """Deterministic local mock — no external calls, zero spend."""
         # Hash-based pseudo-response so the same prompt always yields the same output.
         digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
         snippet = digest[:12]
+        dutch = bool(
+            system
+            and (
+                "nederlands" in system.lower()
+                or "het nederlands" in system.lower()
+            )
+        )
 
         if "approve" in prompt.lower() or "approval" in prompt.lower():
             text = f"[mock-approval] Task looks safe to proceed. (prompt hash {snippet})"
@@ -132,6 +147,11 @@ class ModelAdapter:
             text = f"[mock-summary] Summarized the given input. (prompt hash {snippet})"
         elif "plan" in prompt.lower():
             text = f"[mock-plan] Broken the objective into steps. (prompt hash {snippet})"
+        elif dutch:
+            text = (
+                f"[mock-antwoord] Verwerkt: {prompt[:80]}... "
+                f"(prompt hash {snippet})"
+            )
         else:
             text = f"[mock-response] Processed: {prompt[:80]}... (prompt hash {snippet})"
 
