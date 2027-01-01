@@ -1,143 +1,218 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NOVA Command Centre</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23131820'/%3E%3Cpath d='M18 45V19l28 26V19' fill='none' stroke='%23a99df8' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/dashboard-assets/styles.css" />
-  </head>
-  <body>
-    <div class="app-shell">
-      <aside class="sidebar" id="sidebar">
-        <div class="brand">
-          <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32">
-              <circle cx="16" cy="16" r="13"></circle>
-              <path d="M9 23V9l14 14V9"></path>
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOVA Command Centre</title>
+  <link rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23131820'/%3E%3Cpath d='M18 45V19l28 26V19' fill='none' stroke='%23a99df8' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/dashboard-assets/styles.css" />
+</head>
+
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32">
+            <circle cx="16" cy="16" r="13"></circle>
+            <path d="M9 23V9l14 14V9"></path>
+          </svg>
+        </div>
+        <div>
+          <strong>NOVA</strong>
+          <span id="nova-status-label">System starting</span>
+        </div>
+      </div>
+
+      <nav class="primary-nav" aria-label="Primary navigation">
+        <span class="nav-section">Command</span>
+        <button class="nav-item active" data-view="overview">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z" />
+          </svg>
+          Overview
+        </button>
+        <button class="nav-item" data-view="chat">
+          <svg viewBox="0 0 24 24">
+            <path d="M5 5h14v10H9l-4 4V5Z" />
+          </svg>
+          NOVA Chat
+        </button>
+        <button class="nav-item" data-view="missions">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 5h16v14H4V5Zm4 3h8M8 12h8M8 15h5" />
+          </svg>
+          Missions
+        </button>
+        <button class="nav-item" data-view="agents">
+          <svg viewBox="0 0 24 24">
+            <circle cx="8" cy="8" r="3" />
+            <circle cx="17" cy="9" r="2" />
+            <path d="M3 20c0-4 2-7 5-7s5 3 5 7M14 20c0-3 1-5 3-5 3 0 4 2 4 5" />
+          </svg>
+          Agents
+        </button>
+        <button class="nav-item" data-view="activity">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 12h4l2-6 4 12 3-8 2 2h3" />
+          </svg>
+          Activity
+        </button>
+        <span class="nav-section">Execution</span>
+        <button class="nav-item" data-view="mission-workspace">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 5h16v14H4V5Zm4 4h8M8 13h5" />
+          </svg>
+          Mission workspace
+        </button>
+        <button class="nav-item" data-view="network">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <circle cx="4" cy="6" r="2" />
+            <circle cx="20" cy="6" r="2" />
+            <circle cx="5" cy="19" r="2" />
+            <circle cx="19" cy="19" r="2" />
+            <path d="M10 10 6 7M14 10l4-3M10 14l-4 4M14 14l4 4" />
+          </svg>
+          Agent network
+        </button>
+        <button class="nav-item" data-view="models">
+          <svg viewBox="0 0 24 24">
+            <path d="M5 5h14v14H5V5Zm4 4h6v6H9V9Z" />
+          </svg>
+          AI Models
+        </button>
+        <span class="nav-section">Operations</span>
+        <button class="nav-item" data-view="devices">
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="12" rx="2" />
+            <path d="M8 20h8M12 16v4" />
+          </svg>
+          Devices
+        </button>
+        <button class="nav-item" data-view="applications">
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="3" width="7" height="7" />
+            <rect x="14" y="3" width="7" height="7" />
+            <rect x="3" y="14" width="7" height="7" />
+            <rect x="14" y="14" width="7" height="7" />
+          </svg>
+          Applications
+        </button>
+        <button class="nav-item" data-view="knowledge">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 5c4-2 7 0 8 2v13c-1-2-4-4-8-2V5Zm16 0c-4-2-7 0-8 2v13c1-2 4-4 8-2V5Z" />
+          </svg>
+          Knowledge
+        </button>
+        <button class="nav-item" data-view="security">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3 20 6v5c0 5-3 8-8 10-5-2-8-5-8-10V6l8-3Z" />
+            <path d="m9 12 2 2 4-5" />
+          </svg>
+          Security
+        </button>
+        <button class="nav-item" data-view="monitoring">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 12h4l2-6 4 12 3-8 2 2h3" />
+          </svg>
+          Monitoring
+        </button>
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" />
+          </svg>
+          Settings
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="emergency-button" id="emergency-stop">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3 21 20H3L12 3Zm0 6v5m0 3v.1" />
+          </svg>
+          Emergency stop
+        </button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <button class="icon-button menu-button" id="menu-button" aria-label="Toggle navigation">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+        <div class="topbar-title">
+          <span>Operations</span>
+          <strong id="page-title">Overview</strong>
+        </div>
+        <div class="global-search-wrap"><span aria-hidden="true">⌕</span><input id="global-search" type="search"
+            placeholder="Search NOVA…" aria-label="Search dashboard" /><kbd>Ctrl K</kbd></div>
+        <div class="topbar-actions">
+          <div class="connection-state"><span class="live-dot"></span><span id="connection-label">Connecting</span>
+          </div>
+          <button class="icon-button" id="theme-toggle" aria-label="Switch theme" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="4" />
+              <path
+                d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
             </svg>
-          </div>
-          <div>
-            <strong>NOVA</strong>
-            <span id="nova-status-label">System starting</span>
-          </div>
+          </button>
+          <button class="icon-button" id="pause-button" aria-label="Pause NOVA">
+            <svg viewBox="0 0 24 24">
+              <path d="M8 5v14M16 5v14" />
+            </svg>
+          </button>
+          <button class="avatar" aria-label="Owner profile">MM</button>
         </div>
+      </header>
 
-        <nav class="primary-nav" aria-label="Primary navigation">
-          <span class="nav-section">Command</span>
-          <button class="nav-item active" data-view="overview">
-            <svg viewBox="0 0 24 24"><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z"/></svg>
-            Overview
-          </button>
-          <button class="nav-item" data-view="chat">
-            <svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4V5Z"/></svg>
-            NOVA Chat
-          </button>
-          <button class="nav-item" data-view="missions">
-            <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4V5Zm4 3h8M8 12h8M8 15h5"/></svg>
-            Missions
-          </button>
-          <button class="nav-item" data-view="agents">
-            <svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M3 20c0-4 2-7 5-7s5 3 5 7M14 20c0-3 1-5 3-5 3 0 4 2 4 5"/></svg>
-            Agents
-          </button>
-          <button class="nav-item" data-view="activity">
-            <svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 3-8 2 2h3"/></svg>
-            Activity
-          </button>
-          <span class="nav-section">Execution</span>
-          <button class="nav-item" data-view="mission-workspace">
-            <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4V5Zm4 4h8M8 13h5"/></svg>
-            Mission workspace
-          </button>
-          <button class="nav-item" data-view="network">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="4" cy="6" r="2"/><circle cx="20" cy="6" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M10 10 6 7M14 10l4-3M10 14l-4 4M14 14l4 4"/></svg>
-            Agent network
-          </button>
-          <button class="nav-item" data-view="models">
-            <svg viewBox="0 0 24 24"><path d="M5 5h14v14H5V5Zm4 4h6v6H9V9Z"/></svg>
-            AI Models
-          </button>
-          <span class="nav-section">Operations</span>
-          <button class="nav-item" data-view="devices">
-            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-            Devices
-          </button>
-          <button class="nav-item" data-view="applications">
-            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-            Applications
-          </button>
-          <button class="nav-item" data-view="knowledge">
-            <svg viewBox="0 0 24 24"><path d="M4 5c4-2 7 0 8 2v13c-1-2-4-4-8-2V5Zm16 0c-4-2-7 0-8 2v13c1-2 4-4 8-2V5Z"/></svg>
-            Knowledge
-          </button>
-          <button class="nav-item" data-view="security">
-            <svg viewBox="0 0 24 24"><path d="M12 3 20 6v5c0 5-3 8-8 10-5-2-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-5"/></svg>
-            Security
-          </button>
-          <button class="nav-item" data-view="monitoring">
-            <svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 3-8 2 2h3"/></svg>
-            Monitoring
-          </button>
-          <button class="nav-item" data-view="settings">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
-            Settings
-          </button>
-        </nav>
-
-        <div class="sidebar-footer">
-          <button class="emergency-button" id="emergency-stop">
-            <svg viewBox="0 0 24 24"><path d="M12 3 21 20H3L12 3Zm0 6v5m0 3v.1"/></svg>
-            Emergency stop
-          </button>
-        </div>
-      </aside>
-
-      <main class="workspace">
-        <header class="topbar">
-          <button class="icon-button menu-button" id="menu-button" aria-label="Toggle navigation">
-            <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-          </button>
-          <div class="topbar-title">
-            <span>Operations</span>
-            <strong id="page-title">Overview</strong>
-          </div>
-          <div class="topbar-actions">
-            <div class="connection-state"><span class="live-dot"></span><span id="connection-label">Connecting</span></div>
-            <button class="icon-button" id="theme-toggle" aria-label="Switch theme" aria-pressed="false">
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-            </button>
-            <button class="icon-button" id="pause-button" aria-label="Pause NOVA">
-              <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
-            </button>
-            <button class="avatar" aria-label="Owner profile">MM</button>
-          </div>
-        </header>
-
-        <div class="content">
-          <section class="overview-view view active" data-page="overview">
-            <div class="status-strip">
-              <div class="status-primary">
-                <span class="status-kicker">System state</span>
-                <div><span class="live-dot"></span><strong id="runtime-state">Online</strong></div>
+      <div class="content">
+        <section class="overview-view view active" data-page="overview">
+          <section class="welcome-hero" aria-label="NOVA overview">
+            <div class="welcome-copy">
+              <span class="eyebrow"><span class="live-dot"></span> PERSONAL AI COMMAND CENTRE</span>
+              <h1 id="welcome-heading">Your workspace, connected.</h1>
+              <p id="welcome-subtitle">NOVA is ready. Your missions, agents and connected systems appear here.</p>
+              <div class="welcome-actions">
+                <button class="primary-button" id="hero-new-mission" type="button">＋ Create mission</button>
+                <button class="secondary-button" data-open-view="network" type="button">Explore agent network <span
+                    aria-hidden="true">↗</span></button>
               </div>
-              <div class="metric"><span>Active missions</span><strong id="active-missions">0</strong></div>
-              <div class="metric"><span>Working agents</span><strong id="active-agents">0</strong></div>
-              <div class="metric"><span>Connected devices</span><strong id="connected-devices">0</strong></div>
-              <div class="metric alert"><span>Approvals</span><strong id="pending-approvals">0</strong></div>
             </div>
+            <div class="hero-orb" aria-hidden="true">
+              <div class="hero-orb-core">N</div><i></i><b></b><span></span>
+            </div>
+            <div class="hero-clock"><span id="hero-date">—</span><strong id="hero-time">—:—</strong><small>LOCAL SYSTEM
+                TIME</small></div>
+          </section>
+          <div class="status-strip">
+            <div class="status-primary">
+              <span class="status-kicker">System state</span>
+              <div><span class="live-dot"></span><strong id="runtime-state">Online</strong></div>
+            </div>
+            <div class="metric"><span>Active missions</span><strong id="active-missions">0</strong></div>
+            <div class="metric"><span>Working agents</span><strong id="active-agents">0</strong></div>
+            <div class="metric"><span>Connected devices</span><strong id="connected-devices">0</strong></div>
+            <div class="metric alert"><span>Approvals</span><strong id="pending-approvals">0</strong></div>
+          </div>
 
-            <div class="dashboard-grid">
-              <section class="panel active-mission-panel">
-                <div class="panel-header">
-                  <div>
-                    <span class="panel-kicker">Active mission</span>
-                    <h2 id="active-mission-title">No active mission</h2>
-                  </div>
-                  <button class="text-button" data-open-view="mission-workspace">Open workspace</button>
+          <div class="dashboard-grid">
+            <section class="panel active-mission-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Active mission</span>
+                  <h2 id="active-mission-title">No active mission</h2>
                 </div>
-                <div class="active-mission-body">
-                <button class="nova-core" id="nova-core" type="button" data-state="idle" aria-label="Start voice conversation with NOVA">
+                <button class="text-button" data-open-view="mission-workspace">Open workspace</button>
+              </div>
+              <div class="active-mission-body">
+                <button class="nova-core" id="nova-core" type="button" data-state="idle"
+                  aria-label="Start voice conversation with NOVA">
                   <svg class="nova-core-mark" viewBox="0 0 96 96" aria-hidden="true">
                     <circle class="core-ring core-ring-one" cx="48" cy="48" r="38"></circle>
                     <circle class="core-ring core-ring-two" cx="48" cy="48" r="29"></circle>
@@ -149,316 +224,412 @@
                   </svg>
                   <span class="core-state-label" id="nova-core-state">Idle</span>
                 </button>
-                  <div class="workflow-summary" id="workflow-summary">
-                    <div class="empty-state">No active workflow</div>
+                <div class="workflow-summary" id="workflow-summary">
+                  <div class="empty-state">No active workflow</div>
+                </div>
+                <aside class="mission-focus">
+                  <span class="panel-kicker">Prompt</span>
+                  <p id="active-mission-objective">Create or start a mission to see its workflow.</p>
+                  <div class="mission-focus-meta">
+                    <div><span>Progress</span><strong id="active-mission-progress">0%</strong></div>
+                    <div><span>Tasks</span><strong id="active-mission-task-count">0</strong></div>
+                    <div><span>Priority</span><strong id="active-mission-priority">—</strong></div>
                   </div>
-                  <aside class="mission-focus">
-                    <span class="panel-kicker">Prompt</span>
-                    <p id="active-mission-objective">Create or start a mission to see its workflow.</p>
-                    <div class="mission-focus-meta">
-                      <div><span>Progress</span><strong id="active-mission-progress">0%</strong></div>
-                      <div><span>Tasks</span><strong id="active-mission-task-count">0</strong></div>
-                      <div><span>Priority</span><strong id="active-mission-priority">—</strong></div>
-                    </div>
-                  </aside>
-                </div>
-              </section>
-
-              <section class="panel missions-panel">
-                <div class="panel-header">
-                  <div>
-                    <span class="panel-kicker">Live work</span>
-                    <h2>Missions</h2>
-                  </div>
-                  <button class="text-button" data-open-view="missions">View all</button>
-                </div>
-                <div id="mission-list" class="mission-list"></div>
-              </section>
-
-              <section class="panel agents-panel">
-                <div class="panel-header">
-                  <div>
-                    <span class="panel-kicker">Agent fleet</span>
-                    <h2>Active agents</h2>
-                  </div>
-                  <span class="count-badge" id="agent-count">0</span>
-                </div>
-                <div id="agent-list" class="agent-list"></div>
-              </section>
-
-              <section class="panel approvals-panel">
-                <div class="panel-header">
-                  <div>
-                    <span class="panel-kicker">Human authority</span>
-                    <h2>Approvals</h2>
-                  </div>
-                  <span class="count-badge warning" id="approval-count">0</span>
-                </div>
-                <div id="approval-list" class="approval-list"></div>
-              </section>
-
-              <section class="panel model-panel">
-                <div class="panel-header">
-                  <div>
-                    <span class="panel-kicker">Inference</span>
-                    <h2>Model health</h2>
-                  </div>
-                  <span class="provider-state" id="provider-status">Unknown</span>
-                </div>
-                <div id="model-summary" class="model-summary"></div>
-              </section>
-
-              <section class="panel activity-panel">
-                <div class="panel-header">
-                  <div>
-                    <span class="panel-kicker">Audit trail</span>
-                    <h2>Recent activity</h2>
-                  </div>
-                  <button class="text-button" data-open-view="activity">Open logs</button>
-                </div>
-                <div id="activity-list" class="activity-list"></div>
-              </section>
-            </div>
-          </section>
-
-          <section class="secondary-view view" data-page="chat">
-            <div class="chat-layout">
-              <div class="chat-header">
-                <div>
-                  <span class="panel-kicker">Direct conversation</span>
-                  <h2>NOVA Chat</h2>
-                </div>
-                <span class="provider-state" id="chat-provider">Local model</span>
-              </div>
-              <div id="chat-messages" class="chat-messages">
-                <div class="chat-message nova">
-                  <span>NOVA</span>
-                  <p>Command channel ready. Ask a question or give NOVA a task.</p>
-                </div>
-              </div>
-              <form id="chat-form" class="chat-form">
-                <select id="chat-language" aria-label="Response language">
-                  <option value="nl">Dutch</option>
-                  <option value="en">English</option>
-                </select>
-                <input id="chat-input" type="text" placeholder="Ask NOVA to do something..." autocomplete="off" />
-                <button type="submit" class="send-button">Send</button>
-              </form>
-            </div>
-          </section>
-
-          <section class="secondary-view view" data-page="mission-workspace">
-            <div class="mission-workspace">
-              <header class="workspace-header">
-                <div>
-                  <span class="panel-kicker">Mission workspace</span>
-                  <h2 id="workspace-mission-title">Select a mission</h2>
-                </div>
-                <select id="workspace-mission-select" aria-label="Select mission"></select>
-              </header>
-              <div class="workspace-tabs" role="tablist" aria-label="Mission views">
-                <button class="workspace-tab active" data-mission-tab="workflow">Workflow graph</button>
-                <button class="workspace-tab" data-mission-tab="board">Task board</button>
-                <button class="workspace-tab" data-mission-tab="collaboration">Agent collaboration</button>
-                <button class="workspace-tab" data-mission-tab="details">Task details</button>
-                <button class="workspace-tab" data-mission-tab="artifacts">Artifacts</button>
-                <button class="workspace-tab" data-mission-tab="timeline">Execution timeline</button>
-              </div>
-              <div class="workspace-content">
-                <div class="mission-tab active" data-mission-panel="workflow">
-                  <div id="workflow-graph" class="workflow-graph"></div>
-                </div>
-                <div class="mission-tab" data-mission-panel="board">
-                  <div id="task-board" class="task-board"></div>
-                </div>
-                <div class="mission-tab" data-mission-panel="collaboration">
-                  <div id="agent-collaboration" class="collaboration-layout"></div>
-                </div>
-                <div class="mission-tab" data-mission-panel="details">
-                  <div id="task-details" class="task-details"></div>
-                </div>
-                <div class="mission-tab" data-mission-panel="artifacts">
-                  <div id="artifact-list" class="artifact-list"></div>
-                </div>
-                <div class="mission-tab" data-mission-panel="timeline">
-                  <div id="execution-timeline" class="execution-timeline"></div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section class="secondary-view view" data-page="network">
-            <div class="view-heading"><span>Agent topology</span><h2>Agent network</h2></div>
-            <section class="panel network-panel">
-              <div class="brain-stage network-stage" id="network-stage">
-                <svg class="brain-links" viewBox="0 0 760 340" preserveAspectRatio="none" aria-hidden="true">
-                  <g class="brain-link-grid">
-                    <path d="M380 170 C290 170 240 95 165 78"/>
-                    <path d="M380 170 C310 170 290 170 220 170"/>
-                    <path d="M380 170 C290 170 250 250 165 264"/>
-                    <path d="M380 170 C470 170 520 78 595 78"/>
-                    <path d="M380 170 C480 170 510 170 595 170"/>
-                    <path d="M380 170 C470 170 520 250 595 264"/>
-                  </g>
-                </svg>
-                <div class="brain-core"><div class="core-mark">N</div><strong>NOVA</strong><span>Coordinator</span></div>
-                <div id="network-nodes" class="brain-nodes"></div>
+                </aside>
               </div>
             </section>
-          </section>
 
-          <section class="secondary-view view" data-page="missions">
-            <div class="view-heading mission-view-heading">
-              <div><span>Mission registry</span><h2>All missions</h2></div>
-              <button class="primary-button" id="new-mission-button" type="button">New mission</button>
-            </div>
-            <form class="mission-create-panel" id="mission-create-panel" hidden>
-              <label>
-                <span>Mission name</span>
-                <input id="mission-create-title" type="text" maxlength="255" required placeholder="Name this mission" />
-              </label>
-              <label class="mission-create-objective">
-                <span>Original prompt</span>
-                <textarea id="mission-create-objective" maxlength="5000" required placeholder="Describe the outcome NOVA should achieve"></textarea>
-              </label>
-              <label>
-                <span>Priority</span>
-                <select id="mission-create-priority">
-                  <option value="normal">Normal</option>
-                  <option value="high">High</option>
-                  <option value="low">Low</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </label>
-              <div class="mission-create-actions">
-                <button class="mini-button" id="cancel-mission-create" type="button">Cancel</button>
-                <button class="primary-button" type="submit">Create mission</button>
+            <section class="panel missions-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Live work</span>
+                  <h2>Missions</h2>
+                </div>
+                <button class="text-button" data-open-view="missions">View all</button>
               </div>
+              <div id="mission-list" class="mission-list"></div>
+            </section>
+
+            <section class="panel agents-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Agent fleet</span>
+                  <h2>Active agents</h2>
+                </div>
+                <span class="count-badge" id="agent-count">0</span>
+              </div>
+              <div id="agent-list" class="agent-list"></div>
+            </section>
+
+            <section class="panel approvals-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Human authority</span>
+                  <h2>Approvals</h2>
+                </div>
+                <span class="count-badge warning" id="approval-count">0</span>
+              </div>
+              <div id="approval-list" class="approval-list"></div>
+            </section>
+
+            <section class="panel model-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Inference</span>
+                  <h2>Model health</h2>
+                </div>
+                <span class="provider-state" id="provider-status">Unknown</span>
+              </div>
+              <div id="model-summary" class="model-summary"></div>
+            </section>
+
+            <section class="panel activity-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Audit trail</span>
+                  <h2>Recent activity</h2>
+                </div>
+                <button class="text-button" data-open-view="activity">Open logs</button>
+              </div>
+              <div id="activity-list" class="activity-list"></div>
+            </section>
+          </div>
+
+          <section class="overview-extras" aria-label="System overview">
+            <article class="panel resource-panel">
+              <div class="panel-header">
+                <div><span class="panel-kicker">Infrastructure</span>
+                  <h2>System resources</h2>
+                </div><span class="subtle-tag" id="resource-state">Awaiting telemetry</span>
+              </div>
+              <div class="resource-grid">
+                <div class="resource-item">
+                  <div class="resource-top"><span>CPU</span><strong id="resource-cpu">—</strong></div>
+                  <div class="resource-track"><i id="resource-cpu-bar"></i></div>
+                </div>
+                <div class="resource-item">
+                  <div class="resource-top"><span>Memory</span><strong id="resource-memory">—</strong></div>
+                  <div class="resource-track"><i id="resource-memory-bar"></i></div>
+                </div>
+                <div class="resource-item">
+                  <div class="resource-top"><span>GPU</span><strong id="resource-gpu">—</strong></div>
+                  <div class="resource-track"><i id="resource-gpu-bar"></i></div>
+                </div>
+                <div class="resource-item">
+                  <div class="resource-top"><span>Storage</span><strong id="resource-storage">—</strong></div>
+                  <div class="resource-track"><i id="resource-storage-bar"></i></div>
+                </div>
+              </div>
+              <p class="panel-footnote" id="resource-footnote">Live CPU, memory, GPU and storage readings will appear
+                when node telemetry is connected.</p>
+            </article>
+            <article class="panel connected-panel">
+              <div class="panel-header">
+                <div><span class="panel-kicker">Device fleet</span>
+                  <h2>Connected computers</h2>
+                </div><button class="text-button" data-open-view="devices" type="button">Manage devices</button>
+              </div>
+              <div class="device-overview-list" id="device-overview-list">
+                <div class="empty-state">No device data received yet.</div>
+              </div>
+            </article>
+            <article class="panel quick-panel">
+              <div class="panel-header">
+                <div><span class="panel-kicker">Shortcuts</span>
+                  <h2>Quick actions</h2>
+                </div>
+              </div>
+              <div class="quick-actions-grid">
+                <button type="button" data-open-view="chat"><span class="quick-icon">✳</span><strong>Ask
+                    NOVA</strong><small>Start a conversation</small></button>
+                <button type="button" id="quick-new-mission"><span class="quick-icon">⌁</span><strong>New
+                    mission</strong><small>Delegate a task</small></button>
+                <button type="button" data-open-view="agents"><span class="quick-icon">◈</span><strong>Agent
+                    fleet</strong><small>Inspect your agents</small></button>
+                <button type="button" data-open-view="security"><span
+                    class="quick-icon">⛨</span><strong>Approvals</strong><small>Review pending actions</small></button>
+              </div>
+            </article>
+            <article class="panel schedule-panel">
+              <div class="panel-header">
+                <div><span class="panel-kicker">Personal operations</span>
+                  <h2>Schedule</h2>
+                </div><span class="subtle-tag">Integration</span>
+              </div>
+              <div class="schedule-empty"><span class="schedule-symbol">◷</span><strong>Calendar not connected</strong>
+                <p>Connect a calendar integration to show today's events, reminders and conflicts here.</p><button
+                  class="text-button" data-open-view="applications" type="button">View integrations</button>
+              </div>
+            </article>
+          </section>
+        </section>
+
+        <section class="secondary-view view" data-page="chat">
+          <div class="chat-layout">
+            <div class="chat-header">
+              <div>
+                <span class="panel-kicker">Direct conversation</span>
+                <h2>NOVA Chat</h2>
+              </div>
+              <span class="provider-state" id="chat-provider">Local model</span>
+            </div>
+            <div id="chat-messages" class="chat-messages">
+              <div class="chat-message nova">
+                <span>NOVA</span>
+                <p>Command channel ready. Ask a question or give NOVA a task.</p>
+              </div>
+            </div>
+            <form id="chat-form" class="chat-form">
+              <select id="chat-language" aria-label="Response language">
+                <option value="nl">Dutch</option>
+                <option value="en">English</option>
+              </select>
+              <input id="chat-input" type="text" placeholder="Ask NOVA to do something..." autocomplete="off" />
+              <button type="submit" class="send-button">Send</button>
             </form>
-            <div id="missions-full" class="full-table"></div>
-          </section>
+          </div>
+        </section>
 
-          <section class="secondary-view view" data-page="agents">
-            <div class="view-heading"><span>Agent control</span><h2>Agent fleet</h2></div>
-            <div id="agents-full" class="full-grid"></div>
-          </section>
-
-          <section class="secondary-view view" data-page="models">
-            <div class="view-heading"><span>Inference infrastructure</span><h2>AI models</h2></div>
-            <div id="models-full" class="full-grid"></div>
-          </section>
-
-          <section class="secondary-view view" data-page="activity">
-            <div class="view-heading"><span>Security and transparency</span><h2>Activity logs</h2></div>
-            <div id="activity-full" class="full-table"></div>
-          </section>
-
-          <section class="secondary-view view" data-page="devices">
-            <div class="view-heading"><span>Fleet management</span><h2>Devices</h2></div>
-            <div id="devices-full" class="full-grid"></div>
-          </section>
-
-          <section class="secondary-view view" data-page="applications">
-            <div class="module-placeholder">
-              <span class="panel-kicker">Integrations</span>
-              <h2>Applications</h2>
-              <p>Application discovery and provider adapters are not implemented yet.</p>
-            </div>
-          </section>
-
-          <section class="secondary-view view" data-page="knowledge">
-            <div class="module-placeholder">
-              <span class="panel-kicker">Knowledge library</span>
-              <h2>Knowledge</h2>
-              <p>Document ingestion, collections and retrieval need the Phase 6 backend.</p>
-            </div>
-          </section>
-
-          <section class="secondary-view view" data-page="security">
-            <div class="module-placeholder">
-              <div class="security-summary">
-                <span class="panel-kicker">Permission centre</span>
-                <h2>Security</h2>
-                <p>Review approval and emergency-stop state here. Per-agent permissions require a persisted policy contract.</p>
+        <section class="secondary-view view" data-page="mission-workspace">
+          <div class="mission-workspace">
+            <header class="workspace-header">
+              <div>
+                <span class="panel-kicker">Mission workspace</span>
+                <h2 id="workspace-mission-title">Select a mission</h2>
               </div>
-              <div id="security-approvals" class="full-table"></div>
+              <select id="workspace-mission-select" aria-label="Select mission"></select>
+            </header>
+            <div class="workspace-tabs" role="tablist" aria-label="Mission views">
+              <button class="workspace-tab active" data-mission-tab="workflow">Workflow graph</button>
+              <button class="workspace-tab" data-mission-tab="board">Task board</button>
+              <button class="workspace-tab" data-mission-tab="collaboration">Agent collaboration</button>
+              <button class="workspace-tab" data-mission-tab="details">Task details</button>
+              <button class="workspace-tab" data-mission-tab="artifacts">Artifacts</button>
+              <button class="workspace-tab" data-mission-tab="timeline">Execution timeline</button>
             </div>
-          </section>
+            <div class="workspace-content">
+              <div class="mission-tab active" data-mission-panel="workflow">
+                <div id="workflow-graph" class="workflow-graph"></div>
+              </div>
+              <div class="mission-tab" data-mission-panel="board">
+                <div id="task-board" class="task-board"></div>
+              </div>
+              <div class="mission-tab" data-mission-panel="collaboration">
+                <div id="agent-collaboration" class="collaboration-layout"></div>
+              </div>
+              <div class="mission-tab" data-mission-panel="details">
+                <div id="task-details" class="task-details"></div>
+              </div>
+              <div class="mission-tab" data-mission-panel="artifacts">
+                <div id="artifact-list" class="artifact-list"></div>
+              </div>
+              <div class="mission-tab" data-mission-panel="timeline">
+                <div id="execution-timeline" class="execution-timeline"></div>
+              </div>
+            </div>
+          </div>
+        </section>
 
-          <section class="secondary-view view" data-page="monitoring">
-            <div class="module-placeholder">
-              <span class="panel-kicker">System health</span>
-              <h2>Monitoring</h2>
-              <p>API, database and model health are available. CPU, GPU, disk and node telemetry require node-agent data.</p>
+        <section class="secondary-view view" data-page="network">
+          <div class="view-heading"><span>Agent topology</span>
+            <h2>Agent network</h2>
+          </div>
+          <section class="panel network-panel">
+            <div class="brain-stage network-stage" id="network-stage">
+              <svg class="brain-links" viewBox="0 0 760 340" preserveAspectRatio="none" aria-hidden="true">
+                <g class="brain-link-grid">
+                  <path d="M380 170 C290 170 240 95 165 78" />
+                  <path d="M380 170 C310 170 290 170 220 170" />
+                  <path d="M380 170 C290 170 250 250 165 264" />
+                  <path d="M380 170 C470 170 520 78 595 78" />
+                  <path d="M380 170 C480 170 510 170 595 170" />
+                  <path d="M380 170 C470 170 520 250 595 264" />
+                </g>
+              </svg>
+              <div class="brain-core">
+                <div class="core-mark">N</div><strong>NOVA</strong><span>Coordinator</span>
+              </div>
+              <div id="network-nodes" class="brain-nodes"></div>
             </div>
           </section>
+        </section>
 
-          <section class="secondary-view view" data-page="settings">
-            <div class="module-placeholder">
-              <span class="panel-kicker">Configuration</span>
-              <h2>Settings</h2>
-              <p>Persisted autonomy profiles, model routing and provider settings need configuration API endpoints.</p>
+        <section class="secondary-view view" data-page="missions">
+          <div class="view-heading mission-view-heading">
+            <div><span>Mission registry</span>
+              <h2>All missions</h2>
             </div>
-          </section>
+            <button class="primary-button" id="new-mission-button" type="button">New mission</button>
+          </div>
+          <form class="mission-create-panel" id="mission-create-panel" hidden>
+            <label>
+              <span>Mission name</span>
+              <input id="mission-create-title" type="text" maxlength="255" required placeholder="Name this mission" />
+            </label>
+            <label class="mission-create-objective">
+              <span>Original prompt</span>
+              <textarea id="mission-create-objective" maxlength="5000" required
+                placeholder="Describe the outcome NOVA should achieve"></textarea>
+            </label>
+            <label>
+              <span>Priority</span>
+              <select id="mission-create-priority">
+                <option value="normal">Normal</option>
+                <option value="high">High</option>
+                <option value="low">Low</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </label>
+            <div class="mission-create-actions">
+              <button class="mini-button" id="cancel-mission-create" type="button">Cancel</button>
+              <button class="primary-button" type="submit">Create mission</button>
+            </div>
+          </form>
+          <div id="missions-full" class="full-table"></div>
+        </section>
+
+        <section class="secondary-view view" data-page="agents">
+          <div class="view-heading"><span>Agent control</span>
+            <h2>Agent fleet</h2>
+          </div>
+          <div id="agents-full" class="full-grid"></div>
+        </section>
+
+        <section class="secondary-view view" data-page="models">
+          <div class="view-heading"><span>Inference infrastructure</span>
+            <h2>AI models</h2>
+          </div>
+          <div id="models-full" class="full-grid"></div>
+        </section>
+
+        <section class="secondary-view view" data-page="activity">
+          <div class="view-heading"><span>Security and transparency</span>
+            <h2>Activity logs</h2>
+          </div>
+          <div id="activity-full" class="full-table"></div>
+        </section>
+
+        <section class="secondary-view view" data-page="devices">
+          <div class="view-heading"><span>Fleet management</span>
+            <h2>Devices</h2>
+          </div>
+          <div id="devices-full" class="full-grid"></div>
+        </section>
+
+        <section class="secondary-view view" data-page="applications">
+          <div class="module-placeholder">
+            <span class="panel-kicker">Integrations</span>
+            <h2>Applications</h2>
+            <p>Application discovery and provider adapters are not implemented yet.</p>
+          </div>
+        </section>
+
+        <section class="secondary-view view" data-page="knowledge">
+          <div class="module-placeholder">
+            <span class="panel-kicker">Knowledge library</span>
+            <h2>Knowledge</h2>
+            <p>Document ingestion, collections and retrieval need the Phase 6 backend.</p>
+          </div>
+        </section>
+
+        <section class="secondary-view view" data-page="security">
+          <div class="module-placeholder">
+            <div class="security-summary">
+              <span class="panel-kicker">Permission centre</span>
+              <h2>Security</h2>
+              <p>Review approval and emergency-stop state here. Per-agent permissions require a persisted policy
+                contract.</p>
+            </div>
+            <div id="security-approvals" class="full-table"></div>
+          </div>
+        </section>
+
+        <section class="secondary-view view" data-page="monitoring">
+          <div class="module-placeholder">
+            <span class="panel-kicker">System health</span>
+            <h2>Monitoring</h2>
+            <p>API, database and model health are available. CPU, GPU, disk and node telemetry require node-agent data.
+            </p>
+          </div>
+        </section>
+
+        <section class="secondary-view view" data-page="settings">
+          <div class="module-placeholder">
+            <span class="panel-kicker">Configuration</span>
+            <h2>Settings</h2>
+            <p>Persisted autonomy profiles, model routing and provider settings need configuration API endpoints.</p>
+          </div>
+        </section>
+      </div>
+
+      <aside class="voice-console" id="voice-console" hidden aria-live="polite">
+        <header class="voice-console-header">
+          <div>
+            <span class="panel-kicker">Voice conversation</span>
+            <strong id="voice-state-label">Idle</strong>
+          </div>
+          <button class="icon-button compact" id="voice-close" type="button" aria-label="End voice conversation">
+            <svg viewBox="0 0 24 24">
+              <path d="m6 6 12 12M18 6 6 18"></path>
+            </svg>
+          </button>
+        </header>
+        <canvas id="voice-waveform" width="320" height="72" aria-label="Microphone amplitude"></canvas>
+        <div class="voice-transcript">
+          <span>Live transcription</span>
+          <p id="voice-transcription">Click the NOVA Core or start listening.</p>
         </div>
-
-        <aside class="voice-console" id="voice-console" hidden aria-live="polite">
-          <header class="voice-console-header">
-            <div>
-              <span class="panel-kicker">Voice conversation</span>
-              <strong id="voice-state-label">Idle</strong>
-            </div>
-            <button class="icon-button compact" id="voice-close" type="button" aria-label="End voice conversation">
-              <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"></path></svg>
-            </button>
-          </header>
-          <canvas id="voice-waveform" width="320" height="72" aria-label="Microphone amplitude"></canvas>
-          <div class="voice-transcript">
-            <span>Live transcription</span>
-            <p id="voice-transcription">Click the NOVA Core or start listening.</p>
-          </div>
-          <div class="voice-response">
-            <span>NOVA response</span>
-            <p id="voice-response">Waiting for input.</p>
-          </div>
-          <div class="voice-status-row">
-            <span id="microphone-status">Microphone idle</span>
-            <span id="output-status">Output idle</span>
-          </div>
-          <label class="voice-language">
-            <span>Language</span>
-            <select id="voice-language">
-              <option value="nl">Dutch</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-          <div class="voice-controls">
-            <button class="voice-control" id="voice-mute" type="button" aria-pressed="false">Mute mic</button>
-            <button class="voice-control primary" id="voice-toggle" type="button">Start listening</button>
-            <button class="voice-control" id="switch-to-text" type="button">Text chat</button>
-          </div>
-          <label class="continuous-toggle">
-            <input id="voice-continuous" type="checkbox" checked />
-            <span>Continue after response</span>
-          </label>
-        </aside>
-
-        <div class="command-bar">
-          <button class="command-collapse" id="command-collapse" aria-label="Collapse command bar" aria-expanded="true">
-            <svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
-          </button>
-          <button class="command-icon" aria-label="NOVA command">
-            <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="12"></circle><path d="M10 22V10l12 12V10"></path></svg>
-          </button>
-          <input id="command-input" type="text" placeholder="Ask NOVA or enter a task..." />
-          <button class="voice-button" id="voice-button" type="button" aria-label="Activate voice" aria-pressed="false">
-            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"></path></svg>
-          </button>
-          <button class="command-submit" id="command-submit">Run</button>
+        <div class="voice-response">
+          <span>NOVA response</span>
+          <p id="voice-response">Waiting for input.</p>
         </div>
-      </main>
-    </div>
-    <div id="toast-region" class="toast-region" aria-live="polite"></div>
-    <script src="/dashboard-assets/app.js"></script>
-  </body>
+        <div class="voice-status-row">
+          <span id="microphone-status">Microphone idle</span>
+          <span id="output-status">Output idle</span>
+        </div>
+        <label class="voice-language">
+          <span>Language</span>
+          <select id="voice-language">
+            <option value="nl">Dutch</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <div class="voice-controls">
+          <button class="voice-control" id="voice-mute" type="button" aria-pressed="false">Mute mic</button>
+          <button class="voice-control primary" id="voice-toggle" type="button">Start listening</button>
+          <button class="voice-control" id="switch-to-text" type="button">Text chat</button>
+        </div>
+        <label class="continuous-toggle">
+          <input id="voice-continuous" type="checkbox" checked />
+          <span>Continue after response</span>
+        </label>
+      </aside>
+
+      <div class="command-bar">
+        <button class="command-collapse" id="command-collapse" aria-label="Collapse command bar" aria-expanded="true">
+          <svg viewBox="0 0 24 24">
+            <path d="m9 18 6-6-6-6" />
+          </svg>
+        </button>
+        <button class="command-icon" aria-label="NOVA command">
+          <svg viewBox="0 0 32 32">
+            <circle cx="16" cy="16" r="12"></circle>
+            <path d="M10 22V10l12 12V10"></path>
+          </svg>
+        </button>
+        <input id="command-input" type="text" placeholder="Ask NOVA or enter a task..." />
+        <button class="voice-button" id="voice-button" type="button" aria-label="Activate voice" aria-pressed="false">
+          <svg viewBox="0 0 24 24">
+            <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+            <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"></path>
+          </svg>
+        </button>
+        <button class="command-submit" id="command-submit">Run</button>
+      </div>
+    </main>
+  </div>
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+  <script src="/dashboard-assets/app.js"></script>
+</body>
+
 </html>
