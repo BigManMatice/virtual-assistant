@@ -22,10 +22,15 @@ from nova.application import (
     NovaNotFoundError,
 )
 from nova.config import settings
-from nova.dashboard import dashboard_overview, dashboard_runtime
+from nova.dashboard import (
+    dashboard_mission_workspace,
+    dashboard_overview,
+    dashboard_runtime,
+)
 from nova.database import get_session, init_db
-from nova.models.enums import MissionStatus
+from nova.models.enums import MissionStatus, TaskStatus
 from nova.models.mission import Mission
+from nova.models.task import Task
 
 
 class MissionCreate(BaseModel):
@@ -77,6 +82,18 @@ class PlanResponse(BaseModel):
     status: str
     task_count: int
     tasks: list[dict[str, Any]]
+
+
+class TaskUpdate(BaseModel):
+    title: str | None = None
+    objective: str | None = None
+    assigned_agent_id: str | None = None
+    acceptance_criteria: list[str] | None = None
+
+
+class MissionUpdate(BaseModel):
+    title: str | None = None
+    priority: str | None = None
 
 
 def get_db() -> Iterator[Session]:
@@ -137,6 +154,18 @@ class NovaAPI:
                 )
             return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
+        @app.get("/missions/{mission_id}", response_class=HTMLResponse, include_in_schema=False)
+        def mission_workspace_page(
+            mission_id: str,
+        ) -> HTMLResponse:
+            index_file = dashboard_dir / "index.html"
+            if not index_file.exists():
+                return HTMLResponse(
+                    "<main>NOVA dashboard files are not available.</main>",
+                    status_code=503,
+                )
+            return HTMLResponse(index_file.read_text(encoding="utf-8"))
+
         @app.get("/api/v1/health")
         def health() -> dict[str, str]:
             return {
@@ -151,6 +180,18 @@ class NovaAPI:
             session: Session = Depends(get_db),
         ) -> dict[str, Any]:
             return dashboard_overview(session)
+
+        @app.get("/api/v1/dashboard/missions/{mission_id}")
+        def dashboard_mission_workspace_api(
+            mission_id: str,
+            session: Session = Depends(get_db),
+        ) -> dict[str, Any]:
+            try:
+                return dashboard_mission_workspace(session, mission_id)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         @app.get("/api/v1/dashboard/agents")
         def dashboard_agents_api(
@@ -257,6 +298,108 @@ class NovaAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             session.commit()
             return {"id": str(mission.id), "status": mission.status.value}
+
+        @app.patch("/api/v1/missions/{mission_id}")
+        def update_mission(
+            mission_id: str,
+            payload: MissionUpdate,
+            session: Session = Depends(get_db),
+        ) -> dict[str, str]:
+            try:
+                uid = UUID(mission_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid mission id") from exc
+            mission = session.query(Mission).filter_by(id=uid).first()
+            if mission is None:
+                raise HTTPException(status_code=404, detail="Mission not found")
+            if payload.title is not None:
+                mission.title = payload.title
+            if payload.priority is not None:
+                mission.priority = payload.priority
+            session.add(mission)
+            session.commit()
+            session.refresh(mission)
+            return {
+                "id": str(mission.id),
+                "title": mission.title,
+                "priority": mission.priority,
+                "status": mission.status.value,
+            }
+
+        @app.patch("/api/v1/tasks/{task_id}")
+        def update_task(
+            task_id: str,
+            payload: TaskUpdate,
+            session: Session = Depends(get_db),
+        ) -> dict[str, Any]:
+            try:
+                uid = UUID(task_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid task id") from exc
+            task = session.query(Task).filter_by(id=uid).first()
+            if task is None:
+                raise HTTPException(status_code=404, detail="Task not found")
+            if payload.title is not None:
+                task.title = payload.title
+            if payload.objective is not None:
+                task.objective = payload.objective
+            if payload.assigned_agent_id is not None:
+                task.assigned_agent_id = payload.assigned_agent_id
+            if payload.acceptance_criteria is not None:
+                task.acceptance_criteria = payload.acceptance_criteria
+            session.add(task)
+            session.commit()
+            session.refresh(task)
+            return {
+                "id": str(task.id),
+                "title": task.title,
+                "objective": task.objective,
+                "status": task.status.value,
+                "assigned_agent_id": task.assigned_agent_id,
+                "acceptance_criteria": task.acceptance_criteria,
+            }
+
+        @app.post("/api/v1/tasks/{task_id}/pause")
+        def pause_task(
+            task_id: str,
+            session: Session = Depends(get_db),
+        ) -> dict[str, str]:
+            try:
+                uid = UUID(task_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid task id") from exc
+            task = session.query(Task).filter_by(id=uid).first()
+            if task is None:
+                raise HTTPException(status_code=404, detail="Task not found")
+            try:
+                task.transition(TaskStatus.PAUSED)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            session.add(task)
+            session.commit()
+            return {"id": str(task.id), "status": task.status.value}
+
+        @app.post("/api/v1/tasks/{task_id}/resume")
+        def resume_task(
+            task_id: str,
+            session: Session = Depends(get_db),
+        ) -> dict[str, str]:
+            try:
+                uid = UUID(task_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid task id") from exc
+            task = session.query(Task).filter_by(id=uid).first()
+            if task is None:
+                raise HTTPException(status_code=404, detail="Task not found")
+            if task.status != TaskStatus.PAUSED:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Task is {task.status.value}, not paused",
+                )
+            task.transition(TaskStatus.READY)
+            session.add(task)
+            session.commit()
+            return {"id": str(task.id), "status": task.status.value}
 
         @app.websocket("/ws/v1/dashboard")
         async def dashboard_socket(websocket: WebSocket) -> None:

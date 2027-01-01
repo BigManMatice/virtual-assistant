@@ -5,16 +5,19 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from threading import Lock
 from typing import Any
+from uuid import UUID
 
 import httpx
 from sqlalchemy.orm import Session
 
 from nova.config import settings
 from nova.models.approval import Approval
+from nova.models.artifact import Artifact
 from nova.models.audit_event import AuditEvent
 from nova.models.enums import ApprovalStatus, MissionStatus, TaskStatus
 from nova.models.mission import Mission
 from nova.models.task import Task
+from nova.models.task_attempt import TaskAttempt
 
 
 class DashboardRuntime:
@@ -155,12 +158,20 @@ def dashboard_overview(session: Session) -> dict[str, Any]:
 
     agents: list[dict[str, Any]] = []
     for index, catalog in enumerate(AGENT_CATALOG):
-        running = running_tasks[index % len(running_tasks)] if running_tasks else None
-        if index == 0:
-            status = "working" if running_missions or running_tasks else "idle"
-        elif running is not None and index in (1, 2, 3):
-            status = "working"
-        else:
+        assigned_tasks = [
+            task
+            for task in running_tasks
+            if task.assigned_agent_id == catalog["id"]
+        ]
+        latest_attempt = (
+            session.query(TaskAttempt)
+            .filter_by(agent_id=catalog["id"])
+            .order_by(TaskAttempt.created_at.desc())
+            .first()
+        )
+        running = assigned_tasks[0] if assigned_tasks else None
+        status = "working" if running is not None else "idle"
+        if latest_attempt and running is None:
             status = "idle"
         mission_title = ""
         task_title = ""
@@ -174,6 +185,7 @@ def dashboard_overview(session: Session) -> dict[str, Any]:
                 "status": status,
                 "mission": mission_title,
                 "task": task_title,
+                "device": "Unassigned",
                 "model": (
                     settings.nova_supervisor_model
                     if catalog["id"] in ("supervisor", "reviewer")
@@ -251,4 +263,203 @@ def dashboard_overview(session: Session) -> dict[str, Any]:
         "approvals": approval_items,
         "models": model_status(),
         "activity": recent_activity,
+    }
+
+
+def dashboard_mission_workspace(
+    session: Session,
+    mission_id: str,
+) -> dict[str, Any]:
+    """Build one mission workspace from missions, tasks, attempts, artifacts and audit events."""
+    try:
+        uid = UUID(mission_id)
+    except ValueError as exc:
+        raise ValueError("Invalid mission id") from exc
+
+    mission = session.query(Mission).filter_by(id=uid).first()
+    if mission is None:
+        raise LookupError("Mission not found")
+
+    tasks = (
+        session.query(Task)
+        .filter_by(mission_id=mission.id)
+        .order_by(Task.created_at.asc())
+        .all()
+    )
+    task_items: list[dict[str, Any]] = []
+    graph_nodes: list[dict[str, Any]] = []
+    graph_edges: list[dict[str, str]] = []
+
+    for task in tasks:
+        attempts = (
+            session.query(TaskAttempt)
+            .filter_by(task_id=task.id)
+            .order_by(TaskAttempt.created_at.asc())
+            .all()
+        )
+        artifacts = (
+            session.query(Artifact)
+            .filter_by(task_id=task.id)
+            .order_by(Artifact.created_at.desc())
+            .all()
+        )
+        events = (
+            session.query(AuditEvent)
+            .filter_by(task_id=task.id)
+            .order_by(AuditEvent.created_at.asc())
+            .all()
+        )
+        attempt_items = [
+            {
+                "id": str(attempt.id),
+                "agent_id": attempt.agent_id,
+                "model_id": attempt.model_id,
+                "outcome": _enum_value(attempt.outcome),
+                "error_code": attempt.error_code,
+                "started_at": attempt.started_at.isoformat() if attempt.started_at else None,
+                "ended_at": attempt.ended_at.isoformat() if attempt.ended_at else None,
+                "token_in": attempt.token_in,
+                "token_out": attempt.token_out,
+                "cost_eur": attempt.estimated_cost_eur,
+                "latency_ms": attempt.latency_ms,
+            }
+            for attempt in attempts
+        ]
+        artifact_items = [
+            {
+                "id": str(artifact.id),
+                "path": artifact.path_or_uri,
+                "sha256": artifact.sha256,
+                "media_type": artifact.media_type,
+                "size_bytes": artifact.size_bytes,
+                "classification": artifact.classification,
+                "created_at": artifact.created_at.isoformat() if artifact.created_at else None,
+            }
+            for artifact in artifacts
+        ]
+        event_items = [
+            {
+                "id": str(event.id),
+                "timestamp": event.created_at.isoformat() if event.created_at else None,
+                "actor_type": event.actor_type,
+                "actor_id": event.actor_id,
+                "event_type": event.event_type,
+                "result": event.result,
+                "metadata": event.metadata_redacted,
+            }
+            for event in events
+        ]
+        task_items.append(
+            {
+                "id": str(task.id),
+                "mission_id": str(task.mission_id),
+                "parent_task_id": str(task.parent_task_id) if task.parent_task_id else None,
+                "title": task.title,
+                "objective": task.objective,
+                "status": _enum_value(task.status),
+                "risk": task.risk_class,
+                "assigned_agent_id": task.assigned_agent_id,
+                "acceptance_criteria": task.acceptance_criteria or [],
+                "output": task.output_json,
+                "attempts": attempt_items,
+                "artifacts": artifact_items,
+                "events": event_items,
+                "updated_at": task.updated_at.isoformat() if task.updated_at else None,
+            }
+        )
+        graph_nodes.append(
+            {
+                "id": str(task.id),
+                "title": task.title,
+                "status": _enum_value(task.status),
+                "agent_id": task.assigned_agent_id,
+                "parent_task_id": str(task.parent_task_id) if task.parent_task_id else None,
+            }
+        )
+        if task.parent_task_id:
+            graph_edges.append(
+                {
+                    "source": str(task.parent_task_id),
+                    "target": str(task.id),
+                    "kind": "dependency",
+                }
+            )
+
+    mission_events = (
+        session.query(AuditEvent)
+        .filter_by(mission_id=mission.id)
+        .order_by(AuditEvent.created_at.asc())
+        .all()
+    )
+    mission_attempts = [
+        attempt
+        for task in tasks
+        for attempt in (
+            session.query(TaskAttempt)
+            .filter_by(task_id=task.id)
+            .order_by(TaskAttempt.created_at.asc())
+            .all()
+        )
+    ]
+    timeline: list[dict[str, Any]] = []
+    for event in mission_events:
+        timeline.append(
+            {
+                "id": str(event.id),
+                "timestamp": event.created_at.isoformat() if event.created_at else None,
+                "kind": "event",
+                "actor": event.actor_id,
+                "title": event.event_type,
+                "detail": event.result,
+            }
+        )
+    for attempt in mission_attempts:
+        timeline.append(
+            {
+                "id": str(attempt.id),
+                "timestamp": attempt.started_at.isoformat() if attempt.started_at else None,
+                "kind": "attempt",
+                "actor": attempt.agent_id,
+                "title": f"Execution attempt: {_enum_value(attempt.outcome)}",
+                "detail": attempt.error_code or attempt.model_id or "Task attempt",
+            }
+        )
+    timeline.sort(
+        key=lambda item: item["timestamp"] or "",
+    )
+
+    artifacts = (
+        session.query(Artifact)
+        .filter_by(mission_id=mission.id)
+        .order_by(Artifact.created_at.desc())
+        .all()
+    )
+    return {
+        "mission": {
+            "id": str(mission.id),
+            "title": mission.title,
+            "objective": mission.objective,
+            "original_prompt": mission.objective,
+            "status": _enum_value(mission.status),
+            "priority": mission.priority,
+            "risk": mission.risk_class,
+            "created_at": mission.created_at.isoformat() if mission.created_at else None,
+            "updated_at": mission.updated_at.isoformat() if mission.updated_at else None,
+        },
+        "tasks": task_items,
+        "graph": {"nodes": graph_nodes, "edges": graph_edges},
+        "timeline": timeline,
+        "artifacts": [
+            {
+                "id": str(artifact.id),
+                "task_id": str(artifact.task_id) if artifact.task_id else None,
+                "path": artifact.path_or_uri,
+                "sha256": artifact.sha256,
+                "media_type": artifact.media_type,
+                "size_bytes": artifact.size_bytes,
+                "classification": artifact.classification,
+                "created_at": artifact.created_at.isoformat() if artifact.created_at else None,
+            }
+            for artifact in artifacts
+        ],
     }

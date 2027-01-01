@@ -14,6 +14,10 @@ def test_dashboard_overview_and_page() -> None:
     page = client.get("/dashboard")
     assert page.status_code == 200
     assert "NOVA Command Centre" in page.text
+    assert 'id="active-mission-title"' in page.text
+    assert 'id="nova-core"' in page.text
+    assert 'id="voice-console"' in page.text
+    assert 'data-page="mission-workspace"' in page.text
 
     response = client.get("/api/v1/dashboard/overview")
     assert response.status_code == 200
@@ -35,3 +39,43 @@ def test_dashboard_emergency_stop_and_resume() -> None:
     resumed = client.post("/api/v1/dashboard/resume")
     assert resumed.status_code == 200
     assert resumed.json()["emergency_stopped"] is False
+
+
+def test_mission_workspace_and_task_controls() -> None:
+    created = client.post(
+        "/api/v1/missions",
+        json={
+            "title": "Workspace verification",
+            "objective": "Build and review a controlled workflow",
+            "requester_id": "00000000-0000-0000-0000-000000000010",
+            "priority": "high",
+            "risk_class": "low",
+        },
+    )
+    assert created.status_code == 200
+    mission_id = created.json()["id"]
+
+    workspace = client.get(f"/api/v1/dashboard/missions/{mission_id}")
+    assert workspace.status_code == 200
+    payload = workspace.json()
+    assert payload["mission"]["original_prompt"] == "Build and review a controlled workflow"
+    assert payload["graph"]["nodes"]
+    assert payload["timeline"] is not None
+
+    task_id = payload["tasks"][0]["id"]
+    updated = client.patch(
+        f"/api/v1/tasks/{task_id}",
+        json={
+            "title": "Verified task",
+            "objective": "Run the verification with independent review",
+            "assigned_agent_id": "reviewer",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["assigned_agent_id"] == "reviewer"
+
+
+def test_mission_direct_route_and_not_found() -> None:
+    page = client.get("/missions/not-a-real-mission")
+    assert page.status_code == 200
+    assert 'data-page="mission-workspace"' in page.text

@@ -6,6 +6,7 @@
   const state = {
     snapshot: null,
     socket: null,
+    currentMissionId: null,
   };
 
   const $ = (selector, scope = document) => scope.querySelector(selector);
@@ -18,6 +19,331 @@
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;");
   }
+
+  class NovaVoiceInterface {
+    constructor() {
+      this.panel = $("#voice-console");
+      this.core = $("#nova-core");
+      this.canvas = $("#voice-waveform");
+      this.recognition = null;
+      this.micStream = null;
+      this.audioContext = null;
+      this.analyser = null;
+      this.waveAnimation = null;
+      this.muted = false;
+      this.active = false;
+      this.state = "idle";
+      this.continuous = true;
+      this.initializeRecognition();
+    }
+
+    initializeRecognition() {
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Recognition) {
+        this.setState("error");
+        setText("#microphone-status", "Speech recognition unavailable");
+        return;
+      }
+      this.recognition = new Recognition();
+      this.recognition.continuous = true;
+      this.recognition.interimResults = true;
+      this.recognition.maxAlternatives = 1;
+
+      this.recognition.onstart = () => {
+        setText("#microphone-status", "Microphone listening");
+        this.setState("listening");
+      };
+      this.recognition.onresult = (event) => {
+        let interim = "";
+        let finalText = "";
+        for (let index = event.resultIndex; index < event.results.length; index += 1) {
+          const transcript = event.results[index][0].transcript;
+          if (event.results[index].isFinal) finalText += transcript;
+          else interim += transcript;
+        }
+        setText(
+          "#voice-transcription",
+          (finalText || interim).trim() || "Listening..."
+        );
+        if (finalText.trim()) {
+          this.setState("transcribing");
+          this.sendMessage(finalText.trim());
+        }
+      };
+      this.recognition.onerror = (event) => {
+        if (event.error === "aborted") return;
+        const message = event.error === "not-allowed"
+          ? "Microphone permission was denied."
+          : `Speech recognition error: ${event.error}`;
+        this.setError(message);
+      };
+      this.recognition.onend = () => {
+        if (
+          this.active &&
+          this.continuous &&
+          !this.muted &&
+          ["idle", "listening"].includes(this.state)
+        ) {
+          window.setTimeout(() => this.startRecognition(), 250);
+        }
+      };
+    }
+
+    setState(stateName) {
+      this.state = stateName;
+      if (stateName === "offline") {
+        this.active = false;
+        this.stopMicrophone(false);
+        try {
+          window.speechSynthesis?.cancel();
+        } catch (error) {
+          // Speech synthesis may already be stopped.
+        }
+      }
+      this.core.dataset.state = stateName;
+      this.core.setAttribute("aria-label", `NOVA Core state: ${stateName}`);
+      setText("#nova-core-state", stateName);
+      setText("#voice-state-label", stateName);
+      window.dispatchEvent(new CustomEvent("nova:voice-state", {
+        detail: { state: stateName },
+      }));
+    }
+
+    setError(message) {
+      this.setState("error");
+      setText("#microphone-status", "Microphone unavailable");
+      setText("#voice-response", message);
+      this.stopMicrophone(false);
+    }
+
+    async start() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        this.setError("Microphone input is not available in this browser.");
+        return;
+      }
+      if (!this.recognition) {
+        this.setError("Speech recognition is not supported in this browser.");
+        return;
+      }
+      if (this.active) {
+        this.interrupt();
+        return;
+      }
+      this.panel.hidden = false;
+      this.active = true;
+      this.continuous = $("#voice-continuous").checked;
+      setText("#voice-transcription", "Listening...");
+      setText("#voice-response", "Waiting for input.");
+
+      try {
+        this.micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        setText("#microphone-status", "Microphone ready");
+        await this.startAmplitudeMonitor();
+        this.startRecognition();
+      } catch (error) {
+        this.setError(
+          error?.name === "NotAllowedError"
+            ? "Microphone permission was denied."
+            : "Could not start microphone input."
+        );
+      }
+    }
+
+    startRecognition() {
+      if (!this.active || this.muted || !this.recognition) return;
+      try {
+        this.recognition.lang = $("#voice-language").value === "nl" ? "nl-NL" : "en-US";
+        this.recognition.start();
+      } catch (error) {
+        if (error?.name !== "InvalidStateError") {
+          this.setError("Could not start speech recognition.");
+        }
+      }
+    }
+
+    async startAmplitudeMonitor() {
+      this.audioContext = this.audioContext || new (window.AudioContext || window.webkitAudioContext)();
+      await this.audioContext.resume();
+      const source = this.audioContext.createMediaStreamSource(this.micStream);
+      this.analyser = this.audioContext.createAnalyser();
+      this.analyser.fftSize = 256;
+      source.connect(this.analyser);
+      const samples = new Uint8Array(this.analyser.frequencyBinCount);
+      const canvasContext = this.canvas.getContext("2d");
+
+      const draw = () => {
+        if (!this.active) return;
+        this.analyser.getByteTimeDomainData(samples);
+        let total = 0;
+        for (const sample of samples) {
+          const normalized = (sample - 128) / 128;
+          total += normalized * normalized;
+        }
+        const rms = Math.sqrt(total / samples.length);
+
+        const width = this.canvas.width;
+        const height = this.canvas.height;
+        canvasContext.clearRect(0, 0, width, height);
+        canvasContext.strokeStyle = getComputedStyle(document.documentElement)
+          .getPropertyValue("--nova-cyan").trim();
+        canvasContext.lineWidth = 1.5;
+        canvasContext.beginPath();
+        for (let index = 0; index < samples.length; index += 1) {
+          const x = (index / (samples.length - 1)) * width;
+          const y = height / 2 + ((samples[index] - 128) / 128) * height * 0.42;
+          if (index === 0) canvasContext.moveTo(x, y);
+          else canvasContext.lineTo(x, y);
+        }
+        canvasContext.stroke();
+        if (rms > 0.03) this.core.style.setProperty("--voice-amplitude", Math.min(rms * 4, 1).toFixed(2));
+        this.waveAnimation = requestAnimationFrame(draw);
+      };
+      draw();
+    }
+
+    stopAmplitudeMonitor() {
+      if (this.waveAnimation) cancelAnimationFrame(this.waveAnimation);
+      this.waveAnimation = null;
+      const canvasContext = this.canvas?.getContext("2d");
+      if (canvasContext) canvasContext.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    }
+
+    stopMicrophone(stopRecognition = true) {
+      if (stopRecognition && this.recognition) {
+        try {
+          this.recognition.stop();
+        } catch (error) {
+          // Recognition may already be stopped.
+        }
+      }
+      this.micStream?.getTracks().forEach((track) => track.stop());
+      this.micStream = null;
+      this.stopAmplitudeMonitor();
+      setText("#microphone-status", "Microphone idle");
+    }
+
+    async sendMessage(message) {
+      this.setState("thinking");
+      setText("#voice-transcription", message);
+      setText("#voice-response", "NOVA is thinking...");
+      try {
+        const result = await api("/api/v1/dashboard/chat", {
+          method: "POST",
+          body: JSON.stringify({
+            message,
+            language: $("#voice-language").value,
+          }),
+        });
+        setText("#voice-response", result.response);
+        this.speak(result.response);
+      } catch (error) {
+        this.setError(error.message || "Could not reach NOVA.");
+      }
+    }
+
+    speak(text) {
+      if (!("speechSynthesis" in window)) {
+        this.setError("Speech output is not supported in this browser.");
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      const language = $("#voice-language").value;
+      utterance.lang = language === "nl" ? "nl-NL" : "en-US";
+      const voice = window.speechSynthesis.getVoices().find((candidate) =>
+        candidate.lang?.toLowerCase().startsWith(language)
+      );
+      if (voice) utterance.voice = voice;
+      utterance.onstart = () => {
+        setText("#output-status", "Output speaking");
+        this.setState("speaking");
+      };
+      utterance.onend = () => {
+        setText("#output-status", "Output idle");
+        if (!this.active) {
+          this.setState("idle");
+        } else if (this.continuous) {
+          this.setState("listening");
+          this.startRecognition();
+        } else {
+          this.end();
+        }
+      };
+      utterance.onerror = () => {
+        this.setError("Speech output failed.");
+      };
+      setText("#output-status", "Output preparing");
+      window.speechSynthesis.speak(utterance);
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      this.micStream?.getAudioTracks().forEach((track) => {
+        track.enabled = !this.muted;
+      });
+      $("#voice-mute").setAttribute("aria-pressed", String(this.muted));
+      $("#voice-mute").textContent = this.muted ? "Unmute mic" : "Mute mic";
+      setText("#microphone-status", this.muted ? "Microphone muted" : "Microphone listening");
+      if (this.muted && this.recognition) {
+        try {
+          this.recognition.stop();
+        } catch (error) {
+          // Recognition may already be stopped.
+        }
+      } else if (this.active) {
+        this.startRecognition();
+      }
+    }
+
+    interrupt() {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch (error) {
+        // Speech synthesis may already be stopped.
+      }
+      if (this.recognition) {
+        try {
+          this.recognition.stop();
+        } catch (error) {
+          // Recognition may already be stopped.
+        }
+      }
+      setText("#output-status", "Output stopped");
+      this.setState("interrupted");
+      window.setTimeout(() => {
+        if (!this.active) {
+          this.setState("idle");
+        } else if (this.continuous) {
+          this.setState("listening");
+          this.startRecognition();
+        } else {
+          this.setState("idle");
+        }
+      }, 450);
+    }
+
+    end() {
+      this.active = false;
+      this.continuous = false;
+      try {
+        window.speechSynthesis?.cancel();
+      } catch (error) {
+        // Speech synthesis may already be stopped.
+      }
+      this.stopMicrophone(true);
+      setText("#output-status", "Output idle");
+      this.setState("idle");
+      this.panel.hidden = true;
+    }
+  }
+
+  const novaVoice = new NovaVoiceInterface();
 
   function initials(name) {
     return name
@@ -33,6 +359,20 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "unknown";
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function formatActivityEvent(eventType) {
+    const labels = {
+      mission_created: "Mission created",
+      mission_planned: "Tasks planned",
+      task_started: "Task started",
+      task_waiting_approval: "Approval requested",
+      task_failed: "Task failed",
+      task_executed: "Task executed",
+      approval_decision: "Approval decided",
+      tool_execution: "Tool executed",
+    };
+    return labels[eventType] || eventType?.replaceAll("_", " ") || "System event";
   }
 
   function toast(message, error = false) {
@@ -87,26 +427,159 @@
     renderApprovals(snapshot);
     renderModels(snapshot);
     renderActivity(snapshot);
+    renderActiveMission(snapshot);
+    renderNovaCore(snapshot);
+    renderNetwork(snapshot);
+    renderDevices(snapshot);
+    renderSecurity(snapshot);
+  }
+
+  function renderActiveMission(snapshot) {
+    const missions = snapshot.missions || [];
+    const activeMission = missions.find((mission) =>
+      ["running", "queued", "awaiting_approval", "verifying"].includes(mission.status)
+    ) || missions[0] || null;
+    if (!activeMission) {
+      setText("#active-mission-title", "No active mission");
+      setText("#active-mission-objective", "Create or start a mission to see its workflow.");
+      setText("#active-mission-progress", "0%");
+      setText("#active-mission-task-count", "0");
+      setText("#active-mission-priority", "—");
+      $("#workflow-summary").innerHTML = '<div class="empty-state">No active workflow</div>';
+      return;
+    }
+
+    const tasks = (snapshot.tasks || []).filter((task) => task.mission_id === activeMission.id);
+    const completed = tasks.filter((task) => task.status === "succeeded").length;
+    const percent = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
+    setText("#active-mission-title", activeMission.title);
+    setText("#active-mission-objective", activeMission.objective);
+    setText("#active-mission-progress", `${percent}%`);
+    setText("#active-mission-task-count", tasks.length);
+    setText("#active-mission-priority", activeMission.priority);
+
+    const visibleTasks = tasks.slice(0, 6);
+    $("#workflow-summary").innerHTML = visibleTasks.length
+      ? visibleTasks.map((task) => `
+          <article class="workflow-stage ${["running", "leased", "waiting_approval"].includes(task.status) ? "active" : ""}">
+            <strong>${escapeHtml(task.title)}</strong>
+            <span>${escapeHtml(task.status)}</span>
+          </article>
+        `).join("")
+      : '<div class="empty-state">No tasks assigned</div>';
+  }
+
+  function renderNovaCore(snapshot) {
+    const core = $("#nova-core");
+    if (!core) return;
+    const runtime = snapshot.runtime || {};
+    const tasks = snapshot.tasks || [];
+    const missions = snapshot.missions || [];
+    const approvals = snapshot.approvals || [];
+    let stateName = "idle";
+
+    if (runtime.emergency_stopped) {
+      stateName = "error";
+    } else if (tasks.some((task) =>
+      ["permanent_failure", "retryable_failure"].includes(task.status)
+    )) {
+      stateName = "error";
+    } else if (runtime.paused || approvals.length || tasks.some((task) =>
+      task.status === "waiting_approval"
+    )) {
+      stateName = "waiting";
+    } else if (tasks.some((task) =>
+      ["running", "leased"].includes(task.status)
+    )) {
+      stateName = "executing";
+    } else if (missions.some((mission) =>
+      ["planned", "queued", "verifying"].includes(mission.status)
+    )) {
+      stateName = "planning";
+    } else if (missions.some((mission) => mission.status === "completed")) {
+      stateName = "completed";
+    }
+
+    core.dataset.state = stateName;
+    core.setAttribute("aria-label", `NOVA Core state: ${stateName}`);
+    setText("#nova-core-state", stateName);
+  }
+
+  function renderNetwork(snapshot) {
+    const agents = snapshot.agents || [];
+    const networkNodes = $("#network-nodes");
+    if (!networkNodes) return;
+    const selected = networkNodes.dataset.selected || "";
+    const visibleAgents = agents.slice(0, 6);
+    networkNodes.innerHTML = visibleAgents.map((agent, index) => {
+      const departmentColor = {
+        Executive: "var(--accent)",
+        Engineering: "var(--accent-2)",
+        Quality: "var(--success)",
+        Research: "var(--warning)",
+        Infrastructure: "var(--danger)",
+      }[agent.department] || "var(--muted)";
+      const statusClass = agent.status === "working"
+        ? "brain-node-working"
+        : agent.status === "failed"
+          ? "brain-node-failed"
+          : agent.status === "blocked"
+            ? "brain-node-blocked"
+            : "";
+      const selectedClass = selected === agent.id ? " selected" : "";
+      return `
+        <button class="brain-node brain-node-pos-${index} ${statusClass}${selectedClass}"
+          type="button"
+          data-brain-agent="${escapeHtml(agent.id)}"
+          data-department="${escapeHtml(agent.department)}"
+          style="--node-accent:${departmentColor}"
+          aria-label="Open ${escapeHtml(agent.name)}">
+          <span class="brain-node-dot">${initials(agent.name)}</span>
+          <span class="brain-node-copy">
+            <strong>${escapeHtml(agent.name)}</strong>
+            <span>${escapeHtml(agent.status)}</span>
+          </span>
+        </button>
+      `;
+    }).join("");
   }
 
   function renderMissions(snapshot) {
     const missions = snapshot.missions || [];
+    const missionSelect = $("#workspace-mission-select");
+    if (missionSelect) {
+      const current = missionSelect.value;
+      missionSelect.innerHTML = missions.length
+        ? missions.map((mission) =>
+            `<option value="${mission.id}">${escapeHtml(mission.title)}</option>`
+          ).join("")
+        : '<option value="">No missions</option>';
+      if (current && missions.some((mission) => mission.id === current)) {
+        missionSelect.value = current;
+      } else if (missions.length) {
+        missionSelect.value = missions[0].id;
+        state.currentMissionId = missions[0].id;
+      }
+    }
     const list = $("#mission-list");
     if (!missions.length) {
-      list.innerHTML = '<div class="empty-state">No missions are recorded.</div>';
+      list.innerHTML = '<button type="button" class="mission-empty-card" data-open-mission-create><strong>No missions are recorded</strong><span>Create a mission with a prompt →</span></button>';
     } else {
       list.innerHTML = missions.slice(0, 6).map((mission) => {
         const percent = mission.task_count
           ? Math.round((mission.completed_tasks / mission.task_count) * 100)
           : 0;
         return `
-          <article class="mission-row">
+          <article class="mission-row" data-open-mission="${mission.id}" role="link" tabindex="0" aria-label="Open mission ${escapeHtml(mission.title)}">
             <div>
               <strong>${escapeHtml(mission.title)}</strong>
               <span>${mission.completed_tasks}/${mission.task_count} tasks · ${escapeHtml(mission.priority)} priority</span>
               <div class="mission-progress"><span style="width:${percent}%"></span></div>
             </div>
-            <span class="state-chip ${escapeHtml(mission.status)}">${escapeHtml(mission.status)}</span>
+            <div>
+              <span class="state-chip ${escapeHtml(mission.status)}">${escapeHtml(mission.status)}</span>
+              <span class="mission-open-arrow" aria-hidden="true">→</span>
+            </div>
           </article>
         `;
       }).join("");
@@ -114,14 +587,14 @@
 
     $("#missions-full").innerHTML = missions.length
       ? missions.map((mission) => `
-          <div class="table-row">
+          <button type="button" class="table-row table-mission-card" data-open-mission="${mission.id}" aria-label="Open mission ${escapeHtml(mission.title)}">
             <strong>${escapeHtml(mission.title)}</strong>
             <span>${escapeHtml(mission.status)}</span>
             <span>${mission.completed_tasks}/${mission.task_count} tasks</span>
-            <button class="mini-button" data-mission-action="pause" data-mission-id="${mission.id}">Pause</button>
-          </div>
+            <span class="mission-open-arrow" aria-hidden="true">Open →</span>
+          </button>
         `).join("")
-      : '<div class="table-row"><strong>No missions</strong><span>Idle</span><span>0 tasks</span></div>';
+      : '<button type="button" class="table-row table-mission-card" data-open-mission-create><strong>No missions</strong><span>Idle</span><span>0 tasks</span><span class="mission-open-arrow">Create →</span></button>';
   }
 
   function renderAgents(snapshot) {
@@ -131,7 +604,7 @@
         <div class="agent-avatar">${initials(agent.name)}</div>
         <div>
           <strong>${escapeHtml(agent.name)}</strong>
-          <span>${escapeHtml(agent.task || agent.department)}</span>
+          <span>${escapeHtml(agent.task || "No active task")} · ${escapeHtml(agent.mission || "No mission")}</span>
         </div>
         <span class="state-chip ${escapeHtml(agent.status)}">${escapeHtml(agent.status)}</span>
       </article>
@@ -143,7 +616,9 @@
         <h3>${escapeHtml(agent.name)}</h3>
         <p>${escapeHtml(agent.department)} · ${escapeHtml(agent.role)}</p>
         <p>Model: ${escapeHtml(agent.model)}</p>
+        <p>Device: ${escapeHtml(agent.device || "Unassigned")}</p>
         <p>Task: ${escapeHtml(agent.task || "No active task")}</p>
+        <p>Mission: ${escapeHtml(agent.mission || "None")}</p>
         <span class="state-chip ${escapeHtml(agent.status)}">${escapeHtml(agent.status)}</span>
         <div class="card-actions">
           <button class="mini-button" data-agent-action="pause">Pause</button>
@@ -206,7 +681,7 @@
           <article class="activity-row">
             <i></i>
             <div>
-              <strong>${escapeHtml(event.event_type)}</strong>
+              <strong>${escapeHtml(formatActivityEvent(event.event_type))}</strong>
               <span>${escapeHtml(event.actor)} · ${escapeHtml(event.result)}</span>
             </div>
             <time>${timeLabel(event.timestamp)}</time>
@@ -217,13 +692,209 @@
     $("#activity-full").innerHTML = activity.length
       ? activity.map((event) => `
           <div class="table-row">
-            <strong>${escapeHtml(event.event_type)}</strong>
+            <strong>${escapeHtml(formatActivityEvent(event.event_type))}</strong>
             <span>${escapeHtml(event.actor)}</span>
             <span>${escapeHtml(event.target || "system")}</span>
             <time>${timeLabel(event.timestamp)}</time>
           </div>
         `).join("")
       : '<div class="table-row"><strong>No activity</strong><span>—</span><span>—</span></div>';
+  }
+
+  function renderDevices(snapshot) {
+    const devices = snapshot.devices || [];
+    $("#devices-full").innerHTML = devices.map((device) => `
+      <article class="full-card">
+        <span class="count-badge">${escapeHtml(device.name.slice(0, 2).toUpperCase())}</span>
+        <h3>${escapeHtml(device.name)}</h3>
+        <p>${escapeHtml(device.kind)}</p>
+        <p>Status: ${escapeHtml(device.status)}</p>
+        <p>Live telemetry is not connected.</p>
+      </article>
+    `).join("");
+  }
+
+  function renderSecurity(snapshot) {
+    const approvals = snapshot.approvals || [];
+    $("#security-approvals").innerHTML = approvals.length
+      ? approvals.map((approval) => `
+          <div class="table-row">
+            <strong>${escapeHtml(approval.summary)}</strong>
+            <span>${escapeHtml(approval.risk)}</span>
+            <span>Pending approval</span>
+            <time>${timeLabel(approval.requested_at)}</time>
+          </div>
+        `).join("")
+      : '<div class="table-row"><strong>No pending approvals</strong><span>Clear</span><span>—</span></div>';
+  }
+
+  async function loadMissionWorkspace(missionId) {
+    if (!missionId) {
+      setText("#workspace-mission-title", "Select a mission");
+      return;
+    }
+    state.currentMissionId = missionId;
+    try {
+      const workspace = await api(`/api/v1/dashboard/missions/${missionId}`);
+      renderMissionWorkspace(workspace);
+    } catch (error) {
+      if (/not found/i.test(error.message)) {
+        renderMissionNotFound(missionId);
+      } else {
+        toast(error.message, true);
+      }
+    }
+
+    function renderMissionNotFound(missionId) {
+      setText("#workspace-mission-title", "Mission not found");
+      const message = `
+        <div class="mission-not-found">
+          <strong>This mission does not exist or is no longer available.</strong>
+          <span>Mission ID: ${escapeHtml(missionId)}</span>
+          <button type="button" class="mini-button" data-back-to-missions>Back to missions</button>
+        </div>
+      `;
+      ["workflow-graph", "task-board", "agent-collaboration", "task-details", "artifact-list", "execution-timeline"]
+        .forEach((id) => {
+          const node = document.getElementById(id);
+          if (node) node.innerHTML = message;
+        });
+    }
+  }
+
+  function renderMissionWorkspace(workspace) {
+    setText("#workspace-mission-title", workspace.mission.title);
+    const mission = workspace.mission;
+    const tasks = workspace.tasks || [];
+    const graph = workspace.graph || { nodes: [], edges: [] };
+
+    $("#workflow-graph").innerHTML = graph.nodes.length
+      ? `
+        <div class="workflow-graph-scroll">
+          ${graph.nodes.map((node) => `
+            <button class="graph-node" type="button" data-task-detail="${node.id}">
+              <span class="state-chip ${escapeHtml(node.status)}">${escapeHtml(node.status)}</span>
+              <strong>${escapeHtml(node.title)}</strong>
+              <span>${escapeHtml(node.agent_id || "Unassigned")}</span>
+              ${node.parent_task_id ? `<small>Depends on ${escapeHtml(node.parent_task_id.slice(0, 8))}</small>` : "<small>Root task</small>"}
+            </button>
+          `).join("")}
+        </div>
+      `
+      : '<div class="empty-state">No workflow tasks have been created.</div>';
+
+    const columns = [
+      ["pending", "Ready", ["pending"]],
+      ["running", "Active", ["ready", "leased", "running", "waiting_approval"]],
+      ["review", "Review", []],
+      ["done", "Complete", ["succeeded"]],
+      ["blocked", "Blocked", ["retryable_failure", "permanent_failure", "paused", "cancelled"]],
+    ];
+    $("#task-board").innerHTML = columns.map(([key, label, statuses]) => {
+      const columnTasks = key === "review"
+        ? tasks.filter((task) => task.attempts?.some((attempt) => attempt.outcome === "failure"))
+        : tasks.filter((task) => statuses.includes(task.status));
+      return `
+        <section class="board-column">
+          <header><strong>${label}</strong><span>${columnTasks.length}</span></header>
+          <div>
+            ${columnTasks.length
+              ? columnTasks.map((task) => `
+                  <button class="board-card" type="button" data-task-detail="${task.id}">
+                    <strong>${escapeHtml(task.title)}</strong>
+                    <span>${escapeHtml(task.assigned_agent_id || "Unassigned")}</span>
+                    <span class="state-chip ${escapeHtml(task.status)}">${escapeHtml(task.status)}</span>
+                  </button>
+                `).join("")
+              : '<div class="board-empty">No tasks</div>'}
+          </div>
+        </section>
+      `;
+    }).join("");
+
+    const agentMap = new Map();
+    tasks.forEach((task) => {
+      const agentIds = new Set([
+        task.assigned_agent_id,
+        ...task.attempts.map((attempt) => attempt.agent_id),
+      ].filter(Boolean));
+      agentIds.forEach((agentId) => {
+        if (!agentMap.has(agentId)) agentMap.set(agentId, []);
+        agentMap.get(agentId).push(task);
+      });
+    });
+    $("#agent-collaboration").innerHTML = agentMap.size
+      ? [...agentMap.entries()].map(([agentId, agentTasks]) => `
+          <article class="collaboration-agent">
+            <div class="collaboration-avatar">${escapeHtml(initials(agentId))}</div>
+            <div>
+              <strong>${escapeHtml(agentId)}</strong>
+              <span>${agentTasks.length} task${agentTasks.length === 1 ? "" : "s"}</span>
+            </div>
+            <div class="collaboration-contributions">
+              ${agentTasks.slice(0, 4).map((task) =>
+                `<span>${escapeHtml(task.title)}</span>`
+              ).join("")}
+            </div>
+          </article>
+        `).join("")
+      : '<div class="empty-state">No agent assignments or task attempts are recorded.</div>';
+
+    $("#task-details").innerHTML = tasks.length
+      ? tasks.map((task) => `
+          <article class="task-detail-card" data-task-detail-card="${task.id}">
+            <header>
+              <div>
+                <span class="panel-kicker">${escapeHtml(task.status)}</span>
+                <h3>${escapeHtml(task.title)}</h3>
+              </div>
+              <div class="task-detail-actions">
+                <button class="mini-button" type="button" data-task-edit="${task.id}">Edit</button>
+                ${task.status === "paused"
+                  ? `<button class="mini-button" type="button" data-task-control="resume" data-task-id="${task.id}">Resume</button>`
+                  : `<button class="mini-button" type="button" data-task-control="pause" data-task-id="${task.id}">Pause</button>`}
+              </div>
+            </header>
+            <p>${escapeHtml(task.objective)}</p>
+            <dl>
+              <dt>Assigned agent</dt><dd>${escapeHtml(task.assigned_agent_id || "Unassigned")}</dd>
+              <dt>Risk</dt><dd>${escapeHtml(task.risk)}</dd>
+              <dt>Attempts</dt><dd>${task.attempts.length}</dd>
+              <dt>Artifacts</dt><dd>${task.artifacts.length}</dd>
+            </dl>
+            ${task.acceptance_criteria.length
+              ? `<div class="acceptance-list">${task.acceptance_criteria.map((criterion) =>
+                  `<span>${escapeHtml(criterion)}</span>`
+                ).join("")}</div>`
+              : ""}
+          </article>
+        `).join("")
+      : '<div class="empty-state">No task details are available.</div>';
+
+    $("#artifact-list").innerHTML = workspace.artifacts.length
+      ? workspace.artifacts.map((artifact) => `
+          <article class="artifact-row">
+            <div>
+              <strong>${escapeHtml(artifact.path)}</strong>
+              <span>${escapeHtml(artifact.media_type || "unknown type")} · ${artifact.size_bytes ?? "unknown"} bytes</span>
+            </div>
+            <span class="artifact-sha">${escapeHtml(artifact.sha256 ? artifact.sha256.slice(0, 12) : "No hash")}</span>
+          </article>
+        `).join("")
+      : '<div class="empty-state">No artifacts have been recorded.</div>';
+
+    $("#execution-timeline").innerHTML = workspace.timeline.length
+      ? workspace.timeline.map((item) => `
+          <article class="timeline-row">
+            <time>${timeLabel(item.timestamp)}</time>
+            <i></i>
+            <div>
+              <strong>${escapeHtml(item.title)}</strong>
+              <span>${escapeHtml(item.actor || "system")} · ${escapeHtml(item.detail || "")}</span>
+            </div>
+          </article>
+        `).join("")
+      : '<div class="empty-state">No execution events are recorded.</div>';
   }
 
   async function refresh() {
@@ -240,10 +911,16 @@
   function connectSocket() {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     state.socket = new WebSocket(`${protocol}//${location.host}/ws/v1/dashboard`);
-    state.socket.onopen = () => { $("#connection-label").textContent = "Live"; };
+    state.socket.onopen = () => {
+      $("#connection-label").textContent = "Live";
+      if (!novaVoice.active && novaVoice.state === "offline") {
+        novaVoice.setState("idle");
+      }
+    };
     state.socket.onmessage = (event) => render(JSON.parse(event.data));
     state.socket.onclose = () => {
       $("#connection-label").textContent = "Reconnecting";
+      novaVoice.setState("offline");
       setTimeout(connectSocket, 3000);
     };
   }
@@ -256,6 +933,10 @@
       : name.charAt(0).toUpperCase() + name.slice(1);
     setText("#page-title", label);
     $("#sidebar").classList.remove("open");
+    if (name === "mission-workspace") {
+      const select = $("#workspace-mission-select");
+      loadMissionWorkspace(state.currentMissionId || select?.value || "");
+    }
   }
 
   async function submitChat(message) {
@@ -264,6 +945,12 @@
     const chat = $("#chat-messages");
     chat.insertAdjacentHTML("beforeend", `<div class="chat-message user"><span>You</span><p>${escapeHtml(message)}</p></div>`);
     $("#chat-input").value = "";
+    const core = $("#nova-core");
+    if (core) {
+      core.dataset.state = "listening";
+      core.setAttribute("aria-label", "NOVA Core state: listening");
+      setText("#nova-core-state", "Listening");
+    }
     try {
       const result = await api("/api/v1/dashboard/chat", {
         method: "POST",
@@ -271,6 +958,7 @@
       });
       chat.insertAdjacentHTML("beforeend", `<div class="chat-message nova"><span>NOVA · ${escapeHtml(result.model)}</span><p>${escapeHtml(result.response)}</p></div>`);
       chat.scrollTop = chat.scrollHeight;
+      await refresh();
     } catch (error) {
       toast(error.message, true);
     }
@@ -278,8 +966,84 @@
 
   $$(".nav-item").forEach((item) => item.addEventListener("click", () => openView(item.dataset.view)));
   $$("[data-open-view]").forEach((button) => button.addEventListener("click", () => openView(button.dataset.openView)));
+  $("#new-mission-button").addEventListener("click", () => {
+    $("#mission-create-panel").hidden = false;
+    $("#mission-create-title").focus();
+  });
+  $("#cancel-mission-create").addEventListener("click", () => {
+    $("#mission-create-panel").hidden = true;
+  });
+  $("#mission-create-panel").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const title = $("#mission-create-title").value.trim();
+    const objective = $("#mission-create-objective").value.trim();
+    if (!title || !objective) return;
+    try {
+      const mission = await api("/api/v1/missions", {
+        method: "POST",
+        body: JSON.stringify({
+          title,
+          objective,
+          requester_id: "00000000-0000-0000-0000-000000000001",
+          priority: $("#mission-create-priority").value,
+          risk_class: "medium",
+        }),
+      });
+      $("#mission-create-panel").hidden = true;
+      $("#mission-create-title").value = "";
+      $("#mission-create-objective").value = "";
+      await refresh();
+      state.currentMissionId = mission.id;
+      history.pushState({ missionId: mission.id }, "", `/missions/${mission.id}`);
+      openView("mission-workspace");
+      toast("Mission created");
+    } catch (error) {
+      toast(error.message, true);
+    }
+  });
+  $("#workspace-mission-select").addEventListener("change", (event) => {
+    loadMissionWorkspace(event.target.value);
+  });
+  $$(".workspace-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      $$(".workspace-tab").forEach((item) => item.classList.toggle("active", item === tab));
+      $$(".mission-tab").forEach((panel) =>
+        panel.classList.toggle("active", panel.dataset.missionPanel === tab.dataset.missionTab)
+      );
+    });
+  });
 
   $("#menu-button").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
+  $("#nova-core").addEventListener("click", () => {
+    if (novaVoice.active) novaVoice.interrupt();
+    else novaVoice.start();
+  });
+  $("#voice-toggle").addEventListener("click", () => {
+    if (novaVoice.active) novaVoice.interrupt();
+    else novaVoice.start();
+  });
+  $("#voice-mute").addEventListener("click", () => novaVoice.toggleMute());
+  $("#voice-close").addEventListener("click", () => novaVoice.end());
+  $("#switch-to-text").addEventListener("click", () => {
+    novaVoice.end();
+    openView("chat");
+  });
+  $("#voice-continuous").addEventListener("change", (event) => {
+    novaVoice.continuous = event.target.checked;
+  });
+  $("#voice-button").addEventListener("click", () => {
+    const voiceButton = $("#voice-button");
+    const active = voiceButton.getAttribute("aria-pressed") !== "true";
+    voiceButton.setAttribute("aria-pressed", String(active));
+    if (active) novaVoice.start();
+    else novaVoice.end();
+  });
+  $("#command-collapse").addEventListener("click", () => {
+    const bar = $(".command-bar");
+    const collapsed = bar.classList.toggle("collapsed");
+    $("#command-collapse").setAttribute("aria-expanded", String(!collapsed));
+    $("#command-collapse").setAttribute("aria-label", collapsed ? "Expand command bar" : "Collapse command bar");
+  });
 
   const themeToggle = $("#theme-toggle");
   function syncThemeButton() {
@@ -318,6 +1082,102 @@
   });
 
   document.addEventListener("click", async (event) => {
+    const backToMissions = event.target.closest("[data-back-to-missions]");
+    if (backToMissions) {
+      history.pushState({}, "", "/dashboard");
+      openView("missions");
+      return;
+    }
+    const openMissionCreate = event.target.closest("[data-open-mission-create]");
+    if (openMissionCreate) {
+      openView("missions");
+      const panel = $("#mission-create-panel");
+      panel.hidden = false;
+      $("#mission-create-title").focus();
+      return;
+    }
+
+    const openMission = event.target.closest("[data-open-mission]");
+    if (openMission) {
+      state.currentMissionId = openMission.dataset.openMission;
+      history.pushState(
+        { missionId: state.currentMissionId },
+        "",
+        `/missions/${state.currentMissionId}`
+      );
+      openView("mission-workspace");
+      return;
+    }
+
+    const taskDetail = event.target.closest("[data-task-detail]");
+    if (taskDetail) {
+      $$(".workspace-tab").forEach((tab) =>
+        tab.classList.toggle("active", tab.dataset.missionTab === "details")
+      );
+      $$(".mission-tab").forEach((panel) =>
+        panel.classList.toggle("active", panel.dataset.missionPanel === "details")
+      );
+      const detail = $(`[data-task-detail-card="${taskDetail.dataset.taskDetail}"]`);
+      detail?.scrollIntoView({ behavior: "smooth", block: "start" });
+      openView("mission-workspace");
+      return;
+    }
+
+    const taskEdit = event.target.closest("[data-task-edit]");
+    if (taskEdit) {
+      const taskId = taskEdit.dataset.taskEdit;
+      const card = $(`[data-task-detail-card="${taskId}"]`);
+      const title = card?.querySelector("h3")?.textContent || "";
+      const objective = card?.querySelector("p")?.textContent || "";
+      const newTitle = window.prompt("Task title", title);
+      if (newTitle === null) return;
+      const newObjective = window.prompt("Task instructions", objective);
+      if (newObjective === null) return;
+      const assignedAgent = window.prompt(
+        "Assigned agent ID (leave empty to keep it)",
+        ""
+      );
+      try {
+        await api(`/api/v1/tasks/${taskId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            title: newTitle,
+            objective: newObjective,
+            assigned_agent_id: assignedAgent?.trim() || null,
+          }),
+        });
+        toast("Task instructions updated");
+        await loadMissionWorkspace(state.currentMissionId);
+      } catch (error) {
+        toast(error.message, true);
+      }
+      return;
+    }
+
+    const taskControl = event.target.closest("[data-task-control]");
+    if (taskControl) {
+      const taskId = taskControl.dataset.taskId;
+      const action = taskControl.dataset.taskControl;
+      try {
+        await api(`/api/v1/tasks/${taskId}/${action}`, { method: "POST" });
+        toast(`Task ${action}d`);
+        await loadMissionWorkspace(state.currentMissionId);
+      } catch (error) {
+        toast(error.message, true);
+      }
+      return;
+    }
+
+    const brainNode = event.target.closest("[data-brain-agent]");
+    if (brainNode) {
+      $("#brain-nodes").dataset.selected = brainNode.dataset.brainAgent;
+      $$(".brain-node").forEach((node) =>
+        node.classList.toggle("selected", node.dataset.brainAgent === brainNode.dataset.brainAgent)
+      );
+      openView("agents");
+      return;
+    }
+
     const approvalButton = event.target.closest("[data-approval]");
     if (approvalButton) {
       const taskId = approvalButton.dataset.task;
@@ -349,6 +1209,20 @@
     }
   });
 
+  document.addEventListener("keydown", (event) => {
+    if (!["Enter", " "].includes(event.key)) return;
+    const missionCard = event.target.closest?.("[data-open-mission]");
+    if (missionCard) {
+      event.preventDefault();
+      missionCard.click();
+    }
+    const createCard = event.target.closest?.("[data-open-mission-create]");
+    if (createCard) {
+      event.preventDefault();
+      createCard.click();
+    }
+  });
+
   $("#chat-form").addEventListener("submit", (event) => {
     event.preventDefault();
     submitChat($("#chat-input").value);
@@ -365,6 +1239,16 @@
     if (event.key === "Enter") $("#command-submit").click();
   });
 
+  function handleRouteNavigation() {
+    const match = window.location.pathname.match(/^\/missions\/([^/]+)$/);
+    if (match) {
+      state.currentMissionId = match[1];
+      openView("mission-workspace");
+    }
+  }
+  window.addEventListener("popstate", handleRouteNavigation);
+
   refresh();
+  handleRouteNavigation();
   connectSocket();
 })();
