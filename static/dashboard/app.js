@@ -34,16 +34,25 @@
       this.active = false;
       this.state = "idle";
       this.continuous = true;
+      this.wakeEnabled = true;
+      this.awake = true;
+      this.recognitionAvailable = false;
+      this.mediaRecorder = null;
+      this.recordedChunks = [];
+      this.segmentTimer = null;
+      this.idleTimer = null;
+      this.fallbackRecording = false;
       this.initializeRecognition();
     }
 
     initializeRecognition() {
       const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Recognition) {
-        this.setState("error");
-        setText("#microphone-status", "Speech recognition unavailable");
+        this.recognitionAvailable = false;
+        setText("#microphone-status", "Server transcription fallback");
         return;
       }
+      this.recognitionAvailable = true;
       this.recognition = new Recognition();
       this.recognition.continuous = true;
       this.recognition.interimResults = true;
@@ -66,8 +75,7 @@
           (finalText || interim).trim() || "Listening..."
         );
         if (finalText.trim()) {
-          this.setState("transcribing");
-          this.sendMessage(finalText.trim());
+          this.processRecognizedText(finalText.trim());
         }
       };
       this.recognition.onerror = (event) => {
@@ -116,6 +124,62 @@
       this.stopMicrophone(false);
     }
 
+    processRecognizedText(text) {
+      const normalized = text.toLowerCase().trim();
+      const wakeWord = ($("#voice-wake-word").value || "hey nova").toLowerCase().trim();
+      const sleepWord = ($("#voice-sleep-word").value || "go to sleep").toLowerCase().trim();
+
+      if (normalized.includes(sleepWord) && this.awake) {
+        this.goToSleep();
+        return;
+      }
+
+      if (!this.awake) {
+        if (normalized.includes(wakeWord) || normalized.includes("nova")) {
+          this.awake = true;
+          setText("#microphone-status", "Wake word detected");
+          setText("#voice-transcription", text);
+          this.resetIdleTimer();
+          const stripped = normalized
+            .replace(wakeWord, "")
+            .replace(/\bnova\b/gi, "")
+            .trim();
+          if (stripped) this.submitRecognizedText(stripped);
+        }
+        return;
+      }
+
+      this.submitRecognizedText(text);
+      this.resetIdleTimer();
+    }
+
+    submitRecognizedText(text) {
+      this.setState("transcribing");
+      this.sendMessage(text);
+    }
+
+    resetIdleTimer() {
+      if (this.idleTimer) window.clearTimeout(this.idleTimer);
+      const seconds = Number.parseInt($("#voice-auto-sleep").value, 10) || 45;
+      this.idleTimer = window.setTimeout(() => {
+        if (this.active) this.goToSleep();
+      }, seconds * 1000);
+    }
+
+    goToSleep() {
+      if (this.idleTimer) window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+      this.awake = false;
+      this.setState("idle");
+      setText("#microphone-status", "Wake-word listening");
+      setText("#voice-transcription", `Say "${$("#voice-wake-word").value || "hey nova"}" to wake NOVA.`);
+      try {
+        window.speechSynthesis?.cancel();
+      } catch (error) {
+        // Speech synthesis may already be stopped.
+      }
+    }
+
     async start() {
       if (!navigator.mediaDevices?.getUserMedia) {
         this.setError("Microphone input is not available in this browser.");
@@ -131,6 +195,7 @@
       }
       this.panel.hidden = false;
       this.active = true;
+      this.awake = true;
       this.continuous = $("#voice-continuous").checked;
       setText("#voice-transcription", "Listening...");
       setText("#voice-response", "Waiting for input.");
@@ -145,7 +210,11 @@
         });
         setText("#microphone-status", "Microphone ready");
         await this.startAmplitudeMonitor();
-        this.startRecognition();
+        if (this.recognitionAvailable) {
+          this.startRecognition();
+        } else {
+          this.startMediaRecorder();
+        }
       } catch (error) {
         this.setError(
           error?.name === "NotAllowedError"
@@ -207,6 +276,81 @@
       draw();
     }
 
+    startMediaRecorder() {
+      if (!("MediaRecorder" in window) || !this.micStream) {
+        this.setError("Audio recording fallback is not supported in this browser.");
+        return;
+      }
+
+      const mimeType = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg",
+      ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      this.recordedChunks = [];
+      this.mediaRecorder = new MediaRecorder(
+        this.micStream,
+        mimeType ? { mimeType } : undefined
+      );
+      this.mediaRecorder.ondataavailable = (event) => {
+        if (event.data?.size) this.recordedChunks.push(event.data);
+      };
+      this.mediaRecorder.onstop = async () => {
+        if (!this.active || this.recordedChunks.length === 0) return;
+        const blob = new Blob(this.recordedChunks, {
+          type: this.mediaRecorder.mimeType || "audio/webm",
+        });
+        this.recordedChunks = [];
+        if (blob.size < 1000) {
+          this.startNextMediaSegment();
+          return;
+        }
+        await this.transcribeAudioBlob(blob);
+        this.startNextMediaSegment();
+      };
+      this.startNextMediaSegment();
+    }
+
+    startNextMediaSegment() {
+      if (!this.active || this.muted || this.mediaRecorder === null) return;
+      try {
+        this.mediaRecorder.start();
+        window.clearTimeout(this.segmentTimer);
+        this.segmentTimer = window.setTimeout(() => {
+          if (this.mediaRecorder?.state === "recording") {
+            this.mediaRecorder.stop();
+          }
+        }, 6000);
+      } catch (error) {
+        this.setError("Could not record microphone audio.");
+      }
+    }
+
+    async transcribeAudioBlob(blob) {
+      this.setState("transcribing");
+      setText("#voice-transcription", "Transcribing microphone audio...");
+      const extension = blob.type.includes("ogg") ? "ogg" : "webm";
+      try {
+        const response = await fetch("/api/v1/dashboard/voice/transcribe", {
+          method: "POST",
+          headers: {
+            "Content-Type": blob.type || "audio/webm",
+            "X-Audio-Extension": extension,
+          },
+          body: blob,
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({ detail: "Transcription failed" }));
+          throw new Error(body.detail || "Transcription failed");
+        }
+        const result = await response.json();
+        const text = (result.text || "").trim();
+        if (text) this.processRecognizedText(text);
+      } catch (error) {
+        this.setError(error.message || "Could not transcribe microphone audio.");
+      }
+    }
+
     stopAmplitudeMonitor() {
       if (this.waveAnimation) cancelAnimationFrame(this.waveAnimation);
       this.waveAnimation = null;
@@ -215,6 +359,15 @@
     }
 
     stopMicrophone(stopRecognition = true) {
+      if (this.segmentTimer) window.clearTimeout(this.segmentTimer);
+      this.segmentTimer = null;
+      if (this.mediaRecorder?.state === "recording") {
+        try {
+          this.mediaRecorder.stop();
+        } catch (error) {
+          // Recorder may already be stopped.
+        }
+      }
       if (stopRecognition && this.recognition) {
         try {
           this.recognition.stop();
@@ -233,15 +386,40 @@
       setText("#voice-transcription", message);
       setText("#voice-response", "NOVA is thinking...");
       try {
-        const result = await api("/api/v1/dashboard/chat", {
-          method: "POST",
-          body: JSON.stringify({
-            message,
-            language: $("#voice-language").value,
-          }),
-        });
-        setText("#voice-response", result.response);
-        this.speak(result.response);
+        const taskLike = /(\b(plan|build|create|implement|debug|fix|test|review|analyse|analyze|research|maak|bouw|implement|analyseer|onderzoek|controleer|plan)\b)/i.test(message);
+        if (taskLike) {
+          const result = await api("/api/v1/dashboard/voice-mission", {
+            method: "POST",
+            body: JSON.stringify({
+              transcript: message,
+              language: $("#voice-language").value,
+            }),
+          });
+          const taskList = result.tasks
+            .map((task) => task.title)
+            .slice(0, 5)
+            .join("; ");
+          const spokenResponse = `${result.response} ${taskList}`;
+          setText("#voice-response", spokenResponse);
+          history.pushState(
+            { missionId: result.mission_id },
+            "",
+            `/missions/${result.mission_id}`
+          );
+          state.currentMissionId = result.mission_id;
+          await refresh();
+          this.speak(spokenResponse);
+        } else {
+          const result = await api("/api/v1/dashboard/chat", {
+            method: "POST",
+            body: JSON.stringify({
+              message,
+              language: $("#voice-language").value,
+            }),
+          });
+          setText("#voice-response", result.response);
+          this.speak(result.response);
+        }
       } catch (error) {
         this.setError(error.message || "Could not reach NOVA.");
       }
@@ -621,8 +799,8 @@
         <p>Mission: ${escapeHtml(agent.mission || "None")}</p>
         <span class="state-chip ${escapeHtml(agent.status)}">${escapeHtml(agent.status)}</span>
         <div class="card-actions">
-          <button class="mini-button" data-agent-action="pause">Pause</button>
-          <button class="mini-button" data-agent-action="restart">Restart</button>
+          <button class="mini-button" data-agent-action="toggle" data-agent-id="${agent.id}">${agent.enabled ? "Pause" : "Enable"}</button>
+          <button class="mini-button" data-agent-action="edit" data-agent-id="${agent.id}">Edit</button>
         </div>
       </article>
     `).join("");
@@ -754,7 +932,7 @@
           <button type="button" class="mini-button" data-back-to-missions>Back to missions</button>
         </div>
       `;
-      ["workflow-graph", "task-board", "agent-collaboration", "task-details", "artifact-list", "execution-timeline"]
+      ["workflow-graph", "task-board", "agent-collaboration", "task-details", "artifact-list", "execution-timeline", "source-trace"]
         .forEach((id) => {
           const node = document.getElementById(id);
           if (node) node.innerHTML = message;
@@ -891,10 +1069,49 @@
             <div>
               <strong>${escapeHtml(item.title)}</strong>
               <span>${escapeHtml(item.actor || "system")} · ${escapeHtml(item.detail || "")}</span>
+              ${item.metadata ? `<small>${escapeHtml(JSON.stringify(item.metadata))}</small>` : ""}
             </div>
           </article>
         `).join("")
       : '<div class="empty-state">No execution events are recorded.</div>';
+
+    const trace = workspace.trace || {};
+    const source = trace.source || {};
+    const planner = trace.planner || {};
+    const started = trace.started || {};
+    $("#source-trace").innerHTML = `
+      <article class="trace-card">
+        <span class="panel-kicker">1 · STT / input</span>
+        <h3>Original speech or prompt</h3>
+        <dl>
+          <dt>Source</dt><dd>${escapeHtml(source.source || "text")}</dd>
+          <dt>Language</dt><dd>${escapeHtml(source.language || "not recorded")}</dd>
+          <dt>Transcript</dt><dd>${escapeHtml(source.transcript || workspace.mission.original_prompt)}</dd>
+        </dl>
+      </article>
+      <article class="trace-card">
+        <span class="panel-kicker">2 · Planner</span>
+        <h3>Subtask decomposition</h3>
+        <dl>
+          <dt>Tasks planned</dt><dd>${escapeHtml(planner.task_count ?? tasks.length)}</dd>
+          <dt>Plan source</dt><dd>${escapeHtml(planner.plan ? "Structured planner" : "Default fallback")}</dd>
+          <dt>Assignments</dt><dd>${escapeHtml(tasks.map((task) =>
+            `${task.title} → ${task.assigned_agent_id || "unassigned"}`
+          ).join(" | ") || "No subtasks")}</dd>
+        </dl>
+      </article>
+      <article class="trace-card">
+        <span class="panel-kicker">3 · Execution</span>
+        <h3>Agents and attempts</h3>
+        <dl>
+          <dt>Started tasks</dt><dd>${escapeHtml(started.started_tasks ?? "Not recorded")}</dd>
+          <dt>Worked on</dt><dd>${escapeHtml(tasks.map((task) =>
+            task.attempts.map((attempt) => attempt.agent_id).join(", ")
+          ).filter(Boolean).join(" | ") || "No execution attempts recorded")}</dd>
+          <dt>Status</dt><dd>${escapeHtml(workspace.mission.status)}</dd>
+        </dl>
+      </article>
+    `;
   }
 
   async function refresh() {
@@ -973,6 +1190,36 @@
   $("#cancel-mission-create").addEventListener("click", () => {
     $("#mission-create-panel").hidden = true;
   });
+  $("#new-agent-button").addEventListener("click", () => {
+    $("#agent-create-panel").hidden = false;
+    $("#agent-create-name").focus();
+  });
+  $("#cancel-agent-create").addEventListener("click", () => {
+    $("#agent-create-panel").hidden = true;
+  });
+  $("#agent-create-panel").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = $("#agent-create-name").value.trim();
+    const role = $("#agent-create-role").value;
+    const concurrency = Number.parseInt($("#agent-create-concurrency").value, 10) || 1;
+    if (!name) return;
+    try {
+      await api("/api/v1/agents", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          role,
+          concurrency_limit: concurrency,
+        }),
+      });
+      $("#agent-create-panel").hidden = true;
+      $("#agent-create-name").value = "";
+      await refresh();
+      toast("Subagent created");
+    } catch (error) {
+      toast(error.message, true);
+    }
+  });
   $("#mission-create-panel").addEventListener("submit", async (event) => {
     event.preventDefault();
     const title = $("#mission-create-title").value.trim();
@@ -987,6 +1234,7 @@
           requester_id: "00000000-0000-0000-0000-000000000001",
           priority: $("#mission-create-priority").value,
           risk_class: "medium",
+          auto_plan: true,
         }),
       });
       $("#mission-create-panel").hidden = true;
@@ -1082,6 +1330,45 @@
   });
 
   document.addEventListener("click", async (event) => {
+    const agentAction = event.target.closest("[data-agent-action]");
+    if (agentAction) {
+      const agentId = agentAction.dataset.agentId;
+      const action = agentAction.dataset.agentAction;
+      if (action === "toggle") {
+        const agent = (state.snapshot?.agents || []).find((item) => item.id === agentId);
+        if (!agent) return;
+        try {
+          await api(`/api/v1/agents/${agentId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ enabled: !agent.enabled }),
+          });
+          toast(agent.enabled ? "Subagent paused" : "Subagent enabled");
+          await refresh();
+        } catch (error) {
+          toast(error.message, true);
+        }
+      }
+      if (action === "edit") {
+        const agent = (state.snapshot?.agents || []).find((item) => item.id === agentId);
+        if (!agent) return;
+        const name = window.prompt("Subagent name", agent.name);
+        if (name === null) return;
+        const role = window.prompt("Subagent role", agent.role);
+        if (role === null) return;
+        try {
+          await api(`/api/v1/agents/${agentId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ name: name.trim(), role: role.trim() }),
+          });
+          toast("Subagent updated");
+          await refresh();
+        } catch (error) {
+          toast(error.message, true);
+        }
+      }
+      return;
+    }
+
     const backToMissions = event.target.closest("[data-back-to-missions]");
     if (backToMissions) {
       history.pushState({}, "", "/dashboard");

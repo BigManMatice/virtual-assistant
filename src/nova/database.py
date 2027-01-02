@@ -75,3 +75,37 @@ def init_db():
     """Create all tables. For Phase 1 prototype use only; Alembic migrations
     are the production path."""
     Base.metadata.create_all(bind=get_engine())
+    _seed_agent_registry()
+
+
+def _seed_agent_registry() -> None:
+    """Create the built-in specialist registry once."""
+    from nova.models.agent import Agent
+
+    seed_agents = (
+        ("supervisor", "NOVA Supervisor", "supervisor", 1),
+        ("planner", "Mission Planner", "planner", 1),
+        ("executor", "Task Executor", "executor", 2),
+        ("reviewer", "Independent Reviewer", "reviewer", 2),
+        ("bug-hunter", "Bug Hunter", "bug_hunter", 1),
+        ("test-engineer", "Test Engineer", "test_engineer", 2),
+        ("knowledge-curator", "Knowledge Curator", "knowledge_curator", 1),
+        ("resource-manager", "Resource Manager", "resource_manager", 1),
+    )
+    session = get_session()
+    try:
+        for agent_id, name, role, concurrency in seed_agents:
+            existing = session.query(Agent).filter_by(name=name).first()
+            if existing is None:
+                session.add(
+                    Agent(
+                        name=name,
+                        role=role,
+                        system_profile_version="1.0",
+                        enabled=True,
+                        concurrency_limit=concurrency,
+                    )
+                )
+        session.commit()
+    finally:
+        session.close()

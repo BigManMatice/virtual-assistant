@@ -15,10 +15,12 @@ Commands: /lang en|nl | /quit
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
 import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -471,7 +473,9 @@ class TextToSpeech:
 def main() -> None:
     stt = SpeechToText()
     tts = TextToSpeech()
-    supervisor_team = SupervisorTeam(adapter=default_adapter)
+    awake = False
+    idle_seconds = float(os.environ.get("NOVA_VOICE_IDLE_SECONDS", "45"))
+    last_interaction = time.monotonic()
 
     mode = "auto"
     print("NOVA voice chat (cross-platform: Windows now, Linux later)")
@@ -511,6 +515,28 @@ def main() -> None:
 
         if not user:
             continue
+        now = time.monotonic()
+        if awake and now - last_interaction > idle_seconds:
+            awake = False
+            print("[Auto-sleep]")
+        lower_user = user.lower()
+        if "go to sleep" in lower_user or "slaap" in lower_user:
+            awake = False
+            print("[Sleeping — say Hey NOVA to wake]")
+            last_interaction = now
+            continue
+        if not awake:
+            if "hey nova" in lower_user or "nova" in lower_user:
+                awake = True
+                last_interaction = now
+                print("[Wake word detected]")
+                user = re.sub(r"\bhey\s+nova\b|\\bnova\\b", "", lower_user, flags=re.I).strip()
+                if not user:
+                    continue
+            else:
+                continue
+        else:
+            last_interaction = now
         if user in {"/quit", "/exit", "/q"}:
             print("Goodbye! / Tot ziens!")
             break
@@ -555,10 +581,37 @@ def main() -> None:
         if web_ctx:
             system += web_ctx
         if SupervisorTeam.is_task_request(user):
-            result_data = supervisor_team.answer(user, response_language)
-            result_text = result_data["response"]
-            result_model = result_data["model"]
-            result_provider = result_data["provider"]
+            try:
+                request = json.dumps(
+                    {
+                        "transcript": user,
+                        "language": response_language,
+                    }
+                ).encode("utf-8")
+                http_request = urllib.request.Request(
+                    "http://127.0.0.1:8000/api/v1/dashboard/voice-mission",
+                    data=request,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(http_request, timeout=300) as response:  # noqa: S310
+                    result_data = json.loads(response.read().decode("utf-8"))
+                result_text = (
+                    f"{result_data['response']} "
+                    + "; ".join(
+                        task["title"] for task in result_data["tasks"][:5]
+                    )
+                )
+                result_model = "NOVA Planner"
+                result_provider = "local mission engine"
+            except Exception as exc:  # noqa: BLE001
+                result_text = (
+                    f"Could not create the voice mission: {exc}"
+                    if response_language == "en"
+                    else f"Ik kon de spraakopdracht niet als missie aanmaken: {exc}"
+                )
+                result_model = "NOVA Planner"
+                result_provider = "local mission engine"
         else:
             result = default_adapter.generate(user, system=system, temperature=0.3)
             result_text = result.text

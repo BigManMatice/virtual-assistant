@@ -23,7 +23,9 @@ from sqlalchemy.orm import Session
 
 from nova.config import settings
 from nova.llm.adapter import default_adapter
-from nova.models.enums import TaskAttemptOutcome, TaskStatus
+from nova.models.agent import Agent as AgentModel
+from nova.models.enums import MissionStatus, TaskAttemptOutcome, TaskStatus
+from nova.models.mission import Mission
 from nova.models.task import Task
 from nova.services.audit import AuditService
 from nova.services.base import BaseService
@@ -83,7 +85,7 @@ class SupervisorTeam:
             )
             response = self.adapter.generate(
                 message,
-                model=settings.nova_supervisor_model,
+                model=settings.nova_subagent_model,
                 system=(
                     system
                     + " Be concise, factual, and distinguish assumptions "
@@ -205,6 +207,29 @@ class AgentService(BaseService):
         self.evaluator = Evaluator(adapter=adapter)
         self.audit = AuditService(session=session)
 
+    def agent_for_task(self, task: Task) -> Agent:
+        """Resolve a persisted or role-based assignment to a logical agent."""
+        if task.assigned_agent_id:
+            persisted = None
+            try:
+                persisted = self.session.query(AgentModel).filter_by(
+                    id=UUID(task.assigned_agent_id),
+                    enabled=True,
+                ).first()
+            except (ValueError, AttributeError):
+                persisted = self.session.query(AgentModel).filter_by(
+                    role=str(task.assigned_agent_id).replace("-", "_"),
+                    enabled=True,
+                ).first()
+            if persisted:
+                return Agent(
+                    agent_id=str(persisted.id),
+                    name=persisted.name,
+                    role=persisted.role,
+                    concurrency_limit=persisted.concurrency_limit,
+                )
+        return EXECUTOR
+
     # ------------------------------------------------------------------
     # Planner
     # ------------------------------------------------------------------
@@ -215,68 +240,143 @@ class AgentService(BaseService):
         mission_title: str,
         mission_objective: str,
     ) -> list[Task]:
-        """Use the planner agent to break a mission objective into Task records.
-
-        Creates one Task per step, links them to the mission, sets acceptance
-        criteria, and transitions the mission DRAFT -> PLANNED.
-        """
+        """Decompose a mission into typed tasks and assign specialist subagents."""
         prompt = (
-            "You are the Planner agent. Break the mission objective into a "
-            "numbered list of concrete, executable steps. Each step should be "
-            "a single action with a clear outcome. For each step, also give a "
-            "one-line acceptance criterion.\n\n"
-            f"Format each step as:\n"
-            f"  1. <step title>\n"
-            f"     Objective: <what to accomplish>\n"
-            f"     Acceptance: <how to verify it is done>\n\n"
+            "You are NOVA's planning supervisor. Decompose the user's original "
+            "request into an executable mission plan for specialist subagents.\n"
+            "Use parallel branches only when work is genuinely independent.\n"
+            "Assign every task to one role: supervisor, planner, executor, "
+            "reviewer, bug_hunter, test_engineer, knowledge_curator, or "
+            "resource_manager.\n"
+            "Include dependencies with parent_index values based on a zero-based "
+            "task index. Return exactly one JSON object and no Markdown.\n"
+            "Schema:\n"
+            '{"tasks":[{"title":"...","objective":"...","acceptance":"...",'
+            '"agent_role":"executor","parent_index":null}]}\n\n'
             f"Mission: {mission_title}\n"
-            f"Objective: {mission_objective}\n"
+            f"Original user request: {mission_objective}\n"
         )
         response = self.adapter.generate(
-            prompt, system="You are the Planner agent for NOVA."
+            prompt,
+            model=settings.nova_supervisor_model,
+            system="You are the Planner agent for NOVA. Output only valid JSON.",
+            temperature=0.2,
         )
         plan_text = response.text
 
-        # Parse numbered steps: "1. title\n     Objective: ...\n     Acceptance: ..."
+        plan_items: list[dict[str, Any]] = []
+        try:
+            start = plan_text.find("{")
+            end = plan_text.rfind("}")
+            if start >= 0 and end > start:
+                decoded = json.loads(plan_text[start : end + 1])
+                candidate_items = decoded.get("tasks", [])
+                if isinstance(candidate_items, list):
+                    plan_items = [
+                        item
+                        for item in candidate_items
+                        if isinstance(item, dict)
+                        and str(item.get("title", "")).strip()
+                    ]
+        except json.JSONDecodeError:
+            plan_items = []
+
+        if not plan_items:
+            plan_items = [
+                {
+                    "title": "Clarify requirements",
+                    "objective": f"Analyse and define acceptance criteria for: {mission_objective}",
+                    "acceptance": "Requirements, constraints and success criteria are explicit.",
+                    "agent_role": "planner",
+                    "parent_index": None,
+                },
+                {
+                    "title": "Implement solution",
+                    "objective": f"Complete the requested work: {mission_objective}",
+                    "acceptance": "The implementation satisfies the clarified requirements.",
+                    "agent_role": "executor",
+                    "parent_index": 0,
+                },
+                {
+                    "title": "Independent review",
+                    "objective": "Review the implementation for correctness, risk and missing verification.",
+                    "acceptance": "Confirmed findings or no unresolved findings are reported.",
+                    "agent_role": "reviewer",
+                    "parent_index": 1,
+                },
+                {
+                    "title": "Verify and test",
+                    "objective": "Run available tests and verify the implementation.",
+                    "acceptance": "Relevant tests run and results are recorded.",
+                    "agent_role": "test_engineer",
+                    "parent_index": 1,
+                },
+            ]
+
+        mission = self.session.query(Mission).filter_by(id=mission_id).first()
+        root_task = None
+        if mission:
+            root_task = next(
+                (
+                    task
+                    for task in mission.tasks
+                    if task.parent_task_id is None
+                ),
+                None,
+            )
+
         tasks: list[Task] = []
-        step_blocks = re.split(r"\n\s*\d+\.\s+", plan_text)
-        for block in step_blocks[1:]:  # skip text before first number
-            block = block.strip()
-            if not block:
-                continue
-            lines = [line.strip() for line in block.split("\n") if line.strip()]
-            if not lines:
-                continue
-            title = lines[0]
-            objective = ""
-            acceptance = ""
-            for line in lines[1:]:
-                if line.lower().startswith("objective:"):
-                    objective = line.split(":", 1)[1].strip()
-                elif line.lower().startswith("acceptance:"):
-                    acceptance = line.split(":", 1)[1].strip()
+        created_by_index: dict[int, Task] = {}
+        role_cache: dict[str, AgentModel | None] = {}
+
+        for index, item in enumerate(plan_items):
+            role = str(item.get("agent_role", "executor")).strip().lower()
+            role = role.replace("-", "_").replace(" ", "_")
+            if role not in role_cache:
+                role_cache[role] = (
+                    self.session.query(AgentModel)
+                    .filter_by(role=role, enabled=True)
+                    .first()
+                )
+            agent = role_cache[role]
+
+            parent_index = item.get("parent_index")
+            parent_task = None
+            if isinstance(parent_index, int) and parent_index in created_by_index:
+                parent_task = created_by_index[parent_index]
+            elif root_task is not None:
+                parent_task = root_task
+
+            acceptance = str(item.get("acceptance", "")).strip()
+            objective = str(item.get("objective", "")).strip()
+            title = str(item.get("title", "")).strip()
             if not objective:
                 objective = title
+
             task = Task(
                 mission_id=mission_id,
+                parent_task_id=parent_task.id if parent_task else None,
                 title=title,
                 objective=objective,
                 status=TaskStatus.PENDING,
+                assigned_agent_id=str(agent.id) if agent else role,
+                input_json={
+                    "source": "mission_plan",
+                    "agent_role": role,
+                    "mission_prompt": mission_objective,
+                },
                 acceptance_criteria=[acceptance] if acceptance else None,
                 timeout_seconds=900,
             )
             self.session.add(task)
+            self.session.flush()
+            created_by_index[index] = task
             tasks.append(task)
 
         self.session.commit()
         for t in tasks:
             self.session.refresh(t)
 
-        # Transition mission DRAFT -> PLANNED
-        from nova.models.enums import MissionStatus
-        from nova.models.mission import Mission
-
-        mission = self.session.query(Mission).filter_by(id=mission_id).first()
         if mission and mission.status == MissionStatus.DRAFT:
             mission.transition(MissionStatus.PLANNED)
             self.session.add(mission)

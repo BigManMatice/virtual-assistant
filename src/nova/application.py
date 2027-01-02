@@ -7,7 +7,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from nova.agent.service import EXECUTOR, AgentService, SupervisorTeam
+from nova.agent.service import AgentService, SupervisorTeam
 from nova.approval.service import ApprovalEngine
 from nova.dashboard import dashboard_runtime
 from nova.llm.adapter import default_adapter
@@ -48,6 +48,7 @@ class NovaApplication(BaseService):
         requester_id: str,
         priority: str = "normal",
         risk_class: str = "medium",
+        auto_plan: bool = True,
     ) -> Mission:
         try:
             parsed_requester_id = UUID(requester_id)
@@ -90,6 +91,9 @@ class NovaApplication(BaseService):
         )
         self.session.commit()
         self.session.refresh(mission)
+        if auto_plan:
+            self.plan_mission(str(mission.id))
+            self.start_mission(str(mission.id))
         return mission
 
     def get_mission(self, mission_id: str) -> dict[str, Any]:
@@ -218,6 +222,11 @@ class NovaApplication(BaseService):
         task.transition(TaskStatus.RUNNING)
         self.session.add(task)
         self.session.commit()
+        mission = task.mission
+        if mission and mission.status == MissionStatus.QUEUED:
+            mission.transition(MissionStatus.RUNNING)
+            self.session.add(mission)
+            self.session.commit()
         self.audit.log_state_transition(
             mission_id=task.mission_id,
             task_id=task.id,
@@ -254,9 +263,30 @@ class NovaApplication(BaseService):
             }
 
         try:
-            result = self.agents.execute_task(task, agent=EXECUTOR)
+            result = self.agents.execute_task(
+                task,
+                agent=self.agents.agent_for_task(task),
+            )
             if result.get("passes", True):
                 self.queue.complete(task, output=result)
+                mission = task.mission
+                if mission:
+                    remaining = [
+                        item
+                        for item in mission.tasks
+                        if item.status not in (
+                            TaskStatus.SUCCEEDED,
+                            TaskStatus.PERMANENT_FAILURE,
+                            TaskStatus.CANCELLED,
+                        )
+                    ]
+                    if not remaining and mission.status in (
+                        MissionStatus.RUNNING,
+                        MissionStatus.VERIFYING,
+                    ):
+                        mission.transition(MissionStatus.COMPLETED)
+                        self.session.add(mission)
+                        self.session.commit()
                 self.artifacts.store_artifact(
                     mission_id=task.mission_id,
                     task_id=task.id,
@@ -345,6 +375,63 @@ class NovaApplication(BaseService):
                 }
                 for task in tasks
             ],
+        }
+
+    def start_mission(self, mission_id: str) -> dict[str, Any]:
+        try:
+            uid = UUID(mission_id)
+        except ValueError as exc:
+            raise NovaConflictError("Invalid mission id") from exc
+        mission = self.session.query(Mission).filter_by(id=uid).first()
+        if mission is None:
+            raise NovaNotFoundError("Mission not found")
+        if mission.status not in (
+            MissionStatus.DRAFT,
+            MissionStatus.PLANNED,
+            MissionStatus.QUEUED,
+        ):
+            raise NovaConflictError(
+                f"Mission cannot be started from {mission.status.value}"
+            )
+
+        if mission.status == MissionStatus.DRAFT:
+            mission.transition(MissionStatus.PLANNED)
+        if mission.status == MissionStatus.PLANNED:
+            mission.transition(MissionStatus.QUEUED)
+        elif mission.status != MissionStatus.QUEUED:
+            return {
+                "mission_id": str(mission.id),
+                "status": mission.status.value,
+                "started_tasks": 0,
+            }
+
+        root_tasks = [
+            task
+            for task in mission.tasks
+            if task.parent_task_id is None
+        ]
+        started_tasks = 0
+        for task in root_tasks:
+            if task.status == TaskStatus.PENDING:
+                self.queue.enqueue(task)
+                started_tasks += 1
+
+        self.session.add(mission)
+        self.session.commit()
+        self.audit.log_event(
+            mission_id=mission.id,
+            actor_type="user",
+            actor_id="system",
+            event_type="mission_started",
+            target_type="mission",
+            target_id=str(mission.id),
+            result="ok",
+            metadata_redacted={"started_tasks": started_tasks},
+        )
+        return {
+            "mission_id": str(mission.id),
+            "status": mission.status.value,
+            "started_tasks": started_tasks,
         }
 
     def chat(

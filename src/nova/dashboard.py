@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from nova.config import settings
+from nova.models.agent import Agent
 from nova.models.approval import Approval
 from nova.models.artifact import Artifact
 from nova.models.audit_event import AuditEvent
@@ -157,38 +158,62 @@ def dashboard_overview(session: Session) -> dict[str, Any]:
     ]
 
     agents: list[dict[str, Any]] = []
-    for index, catalog in enumerate(AGENT_CATALOG):
+    persisted_agents = (
+        session.query(Agent)
+        .order_by(Agent.name.asc())
+        .all()
+    )
+    for catalog in persisted_agents:
         assigned_tasks = [
             task
             for task in running_tasks
-            if task.assigned_agent_id == catalog["id"]
+            if task.assigned_agent_id in (str(catalog.id), catalog.role)
         ]
         latest_attempt = (
             session.query(TaskAttempt)
-            .filter_by(agent_id=catalog["id"])
+            .filter_by(agent_id=str(catalog.id))
             .order_by(TaskAttempt.created_at.desc())
             .first()
         )
+        if latest_attempt is None:
+            latest_attempt = (
+                session.query(TaskAttempt)
+                .filter_by(agent_id=catalog.role)
+                .order_by(TaskAttempt.created_at.desc())
+                .first()
+            )
         running = assigned_tasks[0] if assigned_tasks else None
         status = "working" if running is not None else "idle"
-        if latest_attempt and running is None:
-            status = "idle"
         mission_title = ""
         task_title = ""
         if running is not None:
             mission = session.query(Mission).filter_by(id=running.mission_id).first()
             mission_title = mission.title if mission else ""
             task_title = running.title
+        department = {
+            "supervisor": "Executive",
+            "planner": "Executive",
+            "executor": "Engineering",
+            "reviewer": "Quality",
+            "bug_hunter": "Quality",
+            "test_engineer": "Quality",
+            "knowledge_curator": "Research",
+            "resource_manager": "Infrastructure",
+        }.get(catalog.role, "Custom")
         agents.append(
             {
-                **catalog,
+                "id": str(catalog.id),
+                "name": catalog.name,
+                "department": department,
+                "role": catalog.role,
+                "enabled": catalog.enabled,
                 "status": status,
                 "mission": mission_title,
                 "task": task_title,
                 "device": "Unassigned",
                 "model": (
                     settings.nova_supervisor_model
-                    if catalog["id"] in ("supervisor", "reviewer")
+                    if catalog.role in ("supervisor", "reviewer")
                     else settings.nova_subagent_model
                 ),
             }
@@ -411,6 +436,7 @@ def dashboard_mission_workspace(
                 "actor": event.actor_id,
                 "title": event.event_type,
                 "detail": event.result,
+                "metadata": event.metadata_redacted,
             }
         )
     for attempt in mission_attempts:
@@ -434,6 +460,47 @@ def dashboard_mission_workspace(
         .order_by(Artifact.created_at.desc())
         .all()
     )
+    voice_event = next(
+        (
+            event
+            for event in mission_events
+            if event.event_type == "voice_transcribed"
+        ),
+        None,
+    )
+    planner_event = next(
+        (
+            event
+            for event in mission_events
+            if event.event_type == "mission_planned"
+        ),
+        None,
+    )
+    started_event = next(
+        (
+            event
+            for event in mission_events
+            if event.event_type == "mission_started"
+        ),
+        None,
+    )
+    trace = {
+        "source": (
+            voice_event.metadata_redacted
+            if voice_event and voice_event.metadata_redacted
+            else {"source": "text", "transcript": mission.objective}
+        ),
+        "planner": (
+            planner_event.metadata_redacted
+            if planner_event and planner_event.metadata_redacted
+            else None
+        ),
+        "started": (
+            started_event.metadata_redacted
+            if started_event and started_event.metadata_redacted
+            else None
+        ),
+    }
     return {
         "mission": {
             "id": str(mission.id),
@@ -446,6 +513,7 @@ def dashboard_mission_workspace(
             "created_at": mission.created_at.isoformat() if mission.created_at else None,
             "updated_at": mission.updated_at.isoformat() if mission.updated_at else None,
         },
+        "trace": trace,
         "tasks": task_items,
         "graph": {"nodes": graph_nodes, "edges": graph_edges},
         "timeline": timeline,

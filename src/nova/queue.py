@@ -71,6 +71,16 @@ class QueueService(BaseService):
         if output is not None:
             task.output_json = output
         self.session.add(task)
+
+        if task.status == TaskStatus.SUCCEEDED:
+            child_tasks = (
+                self.session.query(Task)
+                .filter_by(parent_task_id=task.id, status=TaskStatus.PENDING)
+                .all()
+            )
+            for child_task in child_tasks:
+                child_task.transition(TaskStatus.READY)
+                self.session.add(child_task)
         self.session.commit()
         logger.info("Completed task %s (%s)", task.id, task.title)
 

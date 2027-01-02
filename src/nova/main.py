@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -28,9 +30,12 @@ from nova.dashboard import (
     dashboard_runtime,
 )
 from nova.database import get_session, init_db
+from nova.models.agent import Agent
 from nova.models.enums import MissionStatus, TaskStatus
 from nova.models.mission import Mission
 from nova.models.task import Task
+
+_voice_model = None
 
 
 class MissionCreate(BaseModel):
@@ -39,6 +44,7 @@ class MissionCreate(BaseModel):
     requester_id: str
     priority: str = "normal"
     risk_class: str = "medium"
+    auto_plan: bool = False
 
 
 class MissionOut(BaseModel):
@@ -77,6 +83,12 @@ class ChatResponse(BaseModel):
     cost_eur: float
 
 
+class VoiceMissionRequest(BaseModel):
+    transcript: str
+    language: str = "nl"
+    requester_id: str = "00000000-0000-0000-0000-000000000001"
+
+
 class PlanResponse(BaseModel):
     mission_id: str
     status: str
@@ -94,6 +106,21 @@ class TaskUpdate(BaseModel):
 class MissionUpdate(BaseModel):
     title: str | None = None
     priority: str | None = None
+
+
+class AgentCreate(BaseModel):
+    name: str
+    role: str
+    system_profile_version: str = "1.0"
+    concurrency_limit: int = 1
+
+
+class AgentUpdate(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    system_profile_version: str | None = None
+    concurrency_limit: int | None = None
+    enabled: bool | None = None
 
 
 def get_db() -> Iterator[Session]:
@@ -199,6 +226,89 @@ class NovaAPI:
         ) -> list[dict[str, Any]]:
             return dashboard_overview(session)["agents"]
 
+        @app.get("/api/v1/agents")
+        def list_agents(
+            session: Session = Depends(get_db),
+        ) -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": str(agent.id),
+                    "name": agent.name,
+                    "role": agent.role,
+                    "system_profile_version": agent.system_profile_version,
+                    "enabled": agent.enabled,
+                    "concurrency_limit": agent.concurrency_limit,
+                    "created_at": agent.created_at.isoformat() if agent.created_at else None,
+                }
+                for agent in session.query(Agent).order_by(Agent.name.asc()).all()
+            ]
+
+        @app.post("/api/v1/agents")
+        def create_agent(
+            payload: AgentCreate,
+            session: Session = Depends(get_db),
+        ) -> dict[str, Any]:
+            name = payload.name.strip()
+            role = payload.role.strip().lower().replace("-", "_").replace(" ", "_")
+            if not name or not role:
+                raise HTTPException(status_code=400, detail="Name and role are required")
+            existing = session.query(Agent).filter_by(name=name).first()
+            if existing:
+                raise HTTPException(status_code=409, detail="Agent name already exists")
+            agent = Agent(
+                name=name,
+                role=role,
+                system_profile_version=payload.system_profile_version,
+                enabled=True,
+                concurrency_limit=max(1, payload.concurrency_limit),
+            )
+            session.add(agent)
+            session.commit()
+            session.refresh(agent)
+            return {
+                "id": str(agent.id),
+                "name": agent.name,
+                "role": agent.role,
+                "system_profile_version": agent.system_profile_version,
+                "enabled": agent.enabled,
+                "concurrency_limit": agent.concurrency_limit,
+            }
+
+        @app.patch("/api/v1/agents/{agent_id}")
+        def update_agent(
+            agent_id: str,
+            payload: AgentUpdate,
+            session: Session = Depends(get_db),
+        ) -> dict[str, Any]:
+            try:
+                uid = UUID(agent_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid agent id") from exc
+            agent = session.query(Agent).filter_by(id=uid).first()
+            if agent is None:
+                raise HTTPException(status_code=404, detail="Agent not found")
+            if payload.name is not None:
+                agent.name = payload.name.strip()
+            if payload.role is not None:
+                agent.role = payload.role.strip().lower().replace("-", "_").replace(" ", "_")
+            if payload.system_profile_version is not None:
+                agent.system_profile_version = payload.system_profile_version
+            if payload.concurrency_limit is not None:
+                agent.concurrency_limit = max(1, payload.concurrency_limit)
+            if payload.enabled is not None:
+                agent.enabled = payload.enabled
+            session.add(agent)
+            session.commit()
+            session.refresh(agent)
+            return {
+                "id": str(agent.id),
+                "name": agent.name,
+                "role": agent.role,
+                "system_profile_version": agent.system_profile_version,
+                "enabled": agent.enabled,
+                "concurrency_limit": agent.concurrency_limit,
+            }
+
         @app.get("/api/v1/dashboard/approvals")
         def dashboard_approvals_api(
             session: Session = Depends(get_db),
@@ -222,6 +332,120 @@ class NovaAPI:
                 language=payload.language,
             )
             return ChatResponse(**result)
+
+        @app.post("/api/v1/dashboard/voice/transcribe")
+        async def dashboard_voice_transcribe(
+            request: Request,
+        ) -> dict[str, Any]:
+            audio = await request.body()
+            if len(audio) < 100:
+                raise HTTPException(status_code=400, detail="Empty audio recording")
+            extension = request.headers.get("x-audio-extension", "webm")
+            if extension not in {"webm", "ogg"}:
+                extension = "webm"
+
+            temp_path: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    suffix=f".{extension}",
+                    delete=False,
+                ) as temp_file:
+                    temp_file.write(audio)
+                    temp_path = temp_file.name
+
+                try:
+                    from faster_whisper import WhisperModel
+                    global _voice_model
+                    if _voice_model is None:
+                        _voice_model = WhisperModel(
+                            "small",
+                            device="cpu",
+                            compute_type="int8",
+                        )
+                    model = _voice_model
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"Speech transcription unavailable: {exc}",
+                    ) from exc
+
+                segments, info = model.transcribe(
+                    temp_path,
+                    beam_size=5,
+                    language=None,
+                    vad_filter=True,
+                    no_speech_threshold=0.6,
+                    condition_on_previous_text=False,
+                )
+                text = " ".join(segment.text for segment in segments).strip()
+                if not text:
+                    return {
+                        "text": "",
+                        "language": "unknown",
+                        "language_probability": 0.0,
+                    }
+                return {
+                    "text": text,
+                    "language": info.language,
+                    "language_probability": float(info.language_probability),
+                }
+            finally:
+                if temp_path:
+                    try:
+                        Path(temp_path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+        @app.post("/api/v1/dashboard/voice-mission")
+        def dashboard_voice_mission_api(
+            payload: VoiceMissionRequest,
+            session: Session = Depends(get_db),
+        ) -> dict[str, Any]:
+            transcript = payload.transcript.strip()
+            if not transcript:
+                raise HTTPException(status_code=400, detail="Empty transcription")
+
+            application = self._application(session)
+            title = transcript.strip()
+            if len(title) > 255:
+                title = title[:252].rstrip() + "..."
+            mission = application.create_mission(
+                title=f"Voice mission: {title}",
+                objective=transcript,
+                requester_id=payload.requester_id,
+                priority="normal",
+                risk_class="medium",
+                auto_plan=False,
+            )
+            application.audit.log_event(
+                mission_id=mission.id,
+                actor_type="voice",
+                actor_id="browser-stt",
+                event_type="voice_transcribed",
+                target_type="mission",
+                target_id=str(mission.id),
+                policy_decision=None,
+                result="ok",
+                metadata_redacted={
+                    "source": "speech",
+                    "language": payload.language,
+                    "transcript": transcript,
+                },
+            )
+            planned = application.plan_mission(str(mission.id))
+            application.start_mission(str(mission.id))
+            return {
+                "mission_id": str(mission.id),
+                "title": mission.title,
+                "status": mission.status.value,
+                "task_count": planned["task_count"],
+                "tasks": planned["tasks"],
+                "response": (
+                    f"Ik heb je opdracht opgesplitst in {planned['task_count']} taken."
+                    if payload.language == "nl"
+                    else f"I split your request into {planned['task_count']} tasks."
+                ),
+            }
 
         @app.post("/api/v1/dashboard/pause")
         def dashboard_pause() -> dict[str, Any]:
@@ -298,6 +522,16 @@ class NovaAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             session.commit()
             return {"id": str(mission.id), "status": mission.status.value}
+
+        @app.post("/api/v1/missions/{mission_id}/start")
+        def start_mission(
+            mission_id: str,
+            session: Session = Depends(get_db),
+        ) -> dict[str, Any]:
+            try:
+                return self._application(session).start_mission(mission_id)
+            except (NovaConflictError, NovaNotFoundError) as exc:
+                self._raise_application_error(exc)
 
         @app.patch("/api/v1/missions/{mission_id}")
         def update_mission(
@@ -427,6 +661,7 @@ class NovaAPI:
                     requester_id=payload.requester_id,
                     priority=payload.priority,
                     risk_class=payload.risk_class,
+                    auto_plan=payload.auto_plan,
                 )
             except (NovaConflictError, NovaNotFoundError) as exc:
                 self._raise_application_error(exc)
@@ -485,6 +720,21 @@ class NovaAPI:
                 task_status=result.get("task_status"),
                 output=result.get("output"),
             )
+
+        @app.post("/api/v1/queue/process-many")
+        def process_queue_many(limit: int = 4) -> list[dict[str, Any]]:
+            bounded_limit = max(1, min(limit, 8))
+
+            def process_one(_: int) -> dict[str, Any]:
+                session = get_session()
+                try:
+                    return NovaApplication(session).process_queue()
+                finally:
+                    session.close()
+
+            with ThreadPoolExecutor(max_workers=bounded_limit) as executor:
+                results = list(executor.map(process_one, range(bounded_limit)))
+            return results
 
         @app.post(
             "/api/v1/missions/{mission_id}/plan",

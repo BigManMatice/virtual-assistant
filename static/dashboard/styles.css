@@ -1011,6 +1011,19 @@ button { cursor: pointer; }
 .artifact-sha { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 
 .execution-timeline { min-height: 420px; padding: 18px 22px; }
+.source-trace { min-height: 420px; padding: 12px; display: grid; grid-template-columns: repeat(3, minmax(180px, 1fr)); gap: 8px; }
+.trace-card {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  padding: 12px;
+  min-width: 0;
+}
+.trace-card h3 { margin: 5px 0 8px; font-size: 12px; }
+.trace-card p { color: var(--text-2); font-size: 10px; line-height: 1.55; }
+.trace-card dl { margin: 0; display: grid; grid-template-columns: 1fr; gap: 6px; }
+.trace-card dt { color: var(--muted); font-size: 8px; text-transform: uppercase; letter-spacing: .06em; }
+.trace-card dd { margin: 2px 0 0; color: var(--text); font-size: 10px; overflow-wrap: anywhere; }
 .timeline-row {
   min-height: 54px;
   display: grid;
@@ -1022,6 +1035,7 @@ button { cursor: pointer; }
 .timeline-row i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-top: 3px; }
 .timeline-row strong { display: block; font-size: 10px; }
 .timeline-row span { display: block; color: var(--muted); font-size: 9px; margin-top: 3px; }
+.timeline-row small { display: block; color: var(--muted); font-size: 8px; margin-top: 4px; overflow-wrap: anywhere; }
 
 .module-placeholder {
   min-height: 420px;
@@ -1141,6 +1155,34 @@ button { cursor: pointer; }
   font-size: 9px;
   margin-top: 8px;
 }
+.voice-word-settings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 8px;
+}
+.voice-word-settings label:last-child { grid-column: 1 / -1; }
+.voice-word-settings label {
+  display: grid;
+  gap: 4px;
+}
+.voice-word-settings label > span {
+  color: var(--muted);
+  font-size: 8px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+.voice-word-settings input,
+.voice-word-settings select {
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 0 8px;
+  font: inherit;
+  font-size: 10px;
+}
 .mission-not-found {
   min-height: 180px;
   display: flex;
@@ -1235,6 +1277,32 @@ button { cursor: pointer; }
 }
 .mission-create-panel textarea { min-height: 70px; resize: vertical; }
 .mission-create-actions { display: flex; gap: 6px; }
+.agent-create-panel {
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 12px;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 180px 110px auto;
+  gap: 8px;
+  align-items: end;
+}
+.agent-create-panel[hidden] { display: none; }
+.agent-create-panel label { display: grid; gap: 5px; }
+.agent-create-panel label > span { color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .08em; }
+.agent-create-panel input,
+.agent-create-panel select {
+  width: 100%;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 0 9px;
+  font: inherit;
+  font-size: 11px;
+}
 .full-table { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .table-row {
   display: grid;
@@ -1376,10 +1444,12 @@ button { cursor: pointer; }
   .table-row > :last-child { display: none; }
   .chat-form { grid-template-columns: 90px 1fr 64px; }
   .mission-create-panel { grid-template-columns: 1fr; }
+  .agent-create-panel { grid-template-columns: 1fr; }
   .mission-workspace { min-height: calc(100vh - 158px); }
   .workspace-header { align-items: flex-start; flex-direction: column; justify-content: center; gap: 5px; }
   .workspace-header select { max-width: 100%; width: 100%; }
   .task-details { grid-template-columns: 1fr; }
+  .source-trace { grid-template-columns: 1fr; }
   .collaboration-agent { grid-template-columns: 38px 1fr; }
   .collaboration-contributions { grid-column: 1 / -1; }
   .voice-console { left: 12px; right: 12px; bottom: 76px; width: auto; max-height: calc(100vh - 160px); }

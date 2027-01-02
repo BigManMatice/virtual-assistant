@@ -406,6 +406,7 @@
               <button class="workspace-tab" data-mission-tab="details">Task details</button>
               <button class="workspace-tab" data-mission-tab="artifacts">Artifacts</button>
               <button class="workspace-tab" data-mission-tab="timeline">Execution timeline</button>
+              <button class="workspace-tab" data-mission-tab="trace">Source trace</button>
             </div>
             <div class="workspace-content">
               <div class="mission-tab active" data-mission-panel="workflow">
@@ -425,6 +426,9 @@
               </div>
               <div class="mission-tab" data-mission-panel="timeline">
                 <div id="execution-timeline" class="execution-timeline"></div>
+              </div>
+              <div class="mission-tab" data-mission-panel="trace">
+                <div id="source-trace" class="source-trace"></div>
               </div>
             </div>
           </div>
@@ -489,9 +493,37 @@
         </section>
 
         <section class="secondary-view view" data-page="agents">
-          <div class="view-heading"><span>Agent control</span>
-            <h2>Agent fleet</h2>
+          <div class="view-heading mission-view-heading">
+            <div><span>Agent control</span><h2>Agent fleet</h2></div>
+            <button class="primary-button" id="new-agent-button" type="button">Create subagent</button>
           </div>
+          <form class="agent-create-panel" id="agent-create-panel" hidden>
+            <label>
+              <span>Name</span>
+              <input id="agent-create-name" type="text" required maxlength="255" placeholder="Minecraft Debugger" />
+            </label>
+            <label>
+              <span>Role</span>
+              <select id="agent-create-role">
+                <option value="executor">Executor</option>
+                <option value="planner">Planner</option>
+                <option value="reviewer">Independent Reviewer</option>
+                <option value="bug_hunter">Bug Hunter</option>
+                <option value="test_engineer">Test Engineer</option>
+                <option value="knowledge_curator">Knowledge Curator</option>
+                <option value="resource_manager">Resource Manager</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            <label>
+              <span>Concurrency</span>
+              <input id="agent-create-concurrency" type="number" min="1" max="16" value="1" />
+            </label>
+            <div class="mission-create-actions">
+              <button class="mini-button" id="cancel-agent-create" type="button">Cancel</button>
+              <button class="primary-button" type="submit">Create subagent</button>
+            </div>
+          </form>
           <div id="agents-full" class="full-grid"></div>
         </section>
 
@@ -594,6 +626,25 @@
             <option value="en">English</option>
           </select>
         </label>
+        <div class="voice-word-settings">
+          <label>
+            <span>Wake word</span>
+            <input id="voice-wake-word" type="text" value="hey nova" maxlength="40" />
+          </label>
+          <label>
+            <span>Sleep word</span>
+            <input id="voice-sleep-word" type="text" value="go to sleep" maxlength="40" />
+          </label>
+          <label>
+            <span>Auto-sleep</span>
+            <select id="voice-auto-sleep">
+              <option value="30">30 seconds</option>
+              <option value="45" selected>45 seconds</option>
+              <option value="60">1 minute</option>
+              <option value="120">2 minutes</option>
+            </select>
+          </label>
+        </div>
         <div class="voice-controls">
           <button class="voice-control" id="voice-mute" type="button" aria-pressed="false">Mute mic</button>
           <button class="voice-control primary" id="voice-toggle" type="button">Start listening</button>
