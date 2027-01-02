@@ -7,6 +7,8 @@
     snapshot: null,
     socket: null,
     currentMissionId: null,
+    loaded: false,
+    reconnecting: false,
   };
 
   const $ = (selector, scope = document) => scope.querySelector(selector);
@@ -1115,13 +1117,28 @@
   }
 
   async function refresh() {
+    const wasFirstLoad = !state.loaded;
     try {
       const snapshot = await api("/api/v1/dashboard/overview");
       render(snapshot);
-      $("#connection-label").textContent = "Live";
-      $("#connection-label").className = "";
+      state.loaded = true;
+      const connectionLabel = $("#connection-label");
+      connectionLabel.textContent = "Live";
+      connectionLabel.className = "";
+      if (wasFirstLoad) {
+        const loading = $("#app-loading");
+        if (loading) loading.hidden = true;
+        toast("NOVA dashboard connected");
+      }
     } catch (error) {
-      $("#connection-label").textContent = "Disconnected";
+      const connectionLabel = $("#connection-label");
+      connectionLabel.textContent = "Disconnected";
+      connectionLabel.className = "error";
+      if (wasFirstLoad) {
+        const loading = $("#app-loading");
+        if (loading) loading.hidden = true;
+        toast("Could not reach NOVA backend", true);
+      }
     }
   }
 
@@ -1129,14 +1146,24 @@
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     state.socket = new WebSocket(`${protocol}//${location.host}/ws/v1/dashboard`);
     state.socket.onopen = () => {
-      $("#connection-label").textContent = "Live";
+      state.reconnecting = false;
+      const connectionLabel = $("#connection-label");
+      connectionLabel.textContent = "Live";
+      connectionLabel.className = "";
+      const indicator = $("#ws-reconnect-indicator");
+      if (indicator) indicator.hidden = true;
       if (!novaVoice.active && novaVoice.state === "offline") {
         novaVoice.setState("idle");
       }
     };
     state.socket.onmessage = (event) => render(JSON.parse(event.data));
     state.socket.onclose = () => {
-      $("#connection-label").textContent = "Reconnecting";
+      state.reconnecting = true;
+      const connectionLabel = $("#connection-label");
+      connectionLabel.textContent = "Reconnecting";
+      connectionLabel.className = "warning";
+      const indicator = $("#ws-reconnect-indicator");
+      if (indicator) indicator.hidden = false;
       novaVoice.setState("offline");
       setTimeout(connectSocket, 3000);
     };
@@ -1534,6 +1561,43 @@
     }
   }
   window.addEventListener("popstate", handleRouteNavigation);
+
+  /* ── Keyboard shortcuts ─────────────────────────────────────────── */
+  window.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key === "k") {
+        event.preventDefault();
+        const search = $("#global-search");
+        if (search) {
+          search.focus();
+          const view = $("#overview");
+          if (view && !view.classList.contains("active")) openView("overview");
+        }
+      }
+      if (event.key === "/" && !event.shiftKey) {
+        event.preventDefault();
+        toast("Ctrl+K search · Ctrl+R refresh · Esc close panels");
+      }
+    }
+    if (event.key === "Escape") {
+      const panel = $("#mission-create-panel");
+      if (panel && !panel.hidden) {
+        $("#cancel-mission-create").click();
+        return;
+      }
+      const agentPanel = $("#agent-create-panel");
+      if (agentPanel && !agentPanel.hidden) {
+        $("#cancel-agent-create").click();
+        return;
+      }
+      const sidebar = $("#sidebar");
+      if (sidebar.classList.contains("open")) sidebar.classList.remove("open");
+    }
+    if (event.key === "r" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      refresh();
+    }
+  });
 
   refresh();
   handleRouteNavigation();
