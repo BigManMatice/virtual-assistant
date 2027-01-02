@@ -4,7 +4,8 @@ Local-first, multi-agent personal AI system — digital chief of staff.
 
 ## Status
 
-Phase 0 — Inventory and foundations (in progress)
+Phase 0 — Inventory and foundations (done)
+Phase 1 — Core NOVA vertical slice (done)
 
 ## Quick start
 

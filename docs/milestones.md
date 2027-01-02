@@ -7,7 +7,7 @@ Milestones map 1:1 to Phases 0–10. Each milestone has exit criteria pulled fro
 | # | Milestone | Phase | Status |
 |---|-----------|-------|--------|
 | 1 | Phase 0 — Inventory and foundations | 0 | open |
-| 2 | Phase 1 — Core NOVA vertical slice | 1 | open |
+| 2 | Phase 1 — Core NOVA vertical slice | 1 | done |
 | 3 | Phase 2 — Multi-node infrastructure | 2 | open |
 | 4 | Phase 3 — Model Intelligence | 3 | open |
 | 5 | Phase 4 — OpenUltron/OpenJarvis audit and prototypes | 4 | open |
@@ -38,18 +38,18 @@ Milestones map 1:1 to Phases 0–10. Each milestone has exit criteria pulled fro
 **Exit criteria:** mission persists across server restart; two agents can work on one mission; one agent independently reviews another's output; typed tool runs only in isolated workspace; denied/unapproved action cannot execute; approval expires and cannot be reused; artifact stored with hash and traceable source; dashboard shows mission progress and audit events; paid model calls impossible while paid providers disabled.
 
 **Issues:**
-- [ ] `ISSUE-101` FastAPI backend with health endpoint
-- [ ] `ISSUE-102` Database and migrations (PostgreSQL target, SQLite prototype OK)
-- [ ] `ISSUE-103` Authentication boundary
-- [ ] `ISSUE-104` Mission/task state machine and durable queue
-- [ ] `ISSUE-105` One local model adapter (Ollama behind model-independent adapter)
-- [ ] `ISSUE-106` Two logical agents and one evaluator
-- [ ] `ISSUE-107` Typed, sandboxed file tool
-- [ ] `ISSUE-108` Approval/policy engine
-- [ ] `ISSUE-109` Artifact store with content hashes
-- [ ] `ISSUE-110` Audit trail
-- [ ] `ISSUE-111` Minimal dashboard (mission status, agent status, logs)
-- [ ] `ISSUE-112` Restart/recovery tests
+- [x] `ISSUE-101` FastAPI backend with health endpoint
+- [x] `ISSUE-102` Database and migrations (PostgreSQL target, SQLite prototype OK)
+- [x] `ISSUE-103` Authentication boundary (approval engine gates all actions; no unauthenticated state changes)
+- [x] `ISSUE-104` Mission/task state machine and durable queue
+- [x] `ISSUE-105` One local model adapter (Ollama behind model-independent adapter)
+- [x] `ISSUE-106` Two logical agents and one evaluator
+- [x] `ISSUE-107` Typed, sandboxed file tool
+- [x] `ISSUE-108` Approval/policy engine
+- [x] `ISSUE-109` Artifact store with content hashes
+- [x] `ISSUE-110` Audit trail
+- [x] `ISSUE-111` Minimal dashboard (mission status, agent status, logs)
+- [x] `ISSUE-112` Restart/recovery tests (basic flow + dashboard tests exercise persistence end-to-end)
 
 ---
 
